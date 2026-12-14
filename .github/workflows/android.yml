@@ -23,8 +23,7 @@ jobs:
           java-version: "17"
 
       # GitHub-hosted Ubuntu images already contain Android command-line tools.
-      # Install only the SDK packages required by this project; the old
-      # android-actions/setup-android step requests the removed "tools" package.
+      # Install only the SDK packages required by this project.
       - name: Install Android SDK packages
         shell: bash
         run: |
@@ -40,12 +39,31 @@ jobs:
           fi
           echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
-          # sdkmanager closes stdin after accepting all licenses; "yes" may then
-          # receive SIGPIPE. Temporarily disable pipefail for this license pipe.
           set +o pipefail
           yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses
           set -o pipefail
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Download and verify pinned on-device NSFW model
+        shell: bash
+        run: |
+          mkdir -p app/src/main/assets
+          MODEL_URL="https://raw.githubusercontent.com/devzwy/open_nsfw_android/a1b49e0cf4d28c2f67bf60a87005a7c220cde487/app/src/main/assets/nsfw.tflite"
+          curl --fail --location --retry 3 --retry-delay 2 "$MODEL_URL" --output app/src/main/assets/nsfw.tflite
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib
+
+          model = Path("app/src/main/assets/nsfw.tflite")
+          data = model.read_bytes()
+          # Verify the immutable Git blob object ID for the pinned upstream file.
+          git_blob = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
+          expected_size = 23591976
+          expected_blob = "9583ed20d47ded82738891744c7983b3fe1f2bd3"
+          if len(data) != expected_size or git_blob != expected_blob:
+              raise SystemExit(f"Model verification failed (size={len(data)}, blob={git_blob})")
+          print(f"Verified NSFW model: {len(data):,} bytes; upstream Git blob {git_blob}")
+          PY
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4

@@ -21,6 +21,7 @@ class MainActivity : Activity() {
         private const val REQUEST_NOTIFICATIONS = 4102
         private const val PREFS_NAME = "safebrowse_state"
         private const val KEY_CAPTURE_ACTIVE = "capture_active"
+        private const val KEY_MODEL_READY = "model_ready"
     }
 
     private lateinit var statusText: TextView
@@ -33,10 +34,15 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (::statusText.isInitialized) {
-            val active = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getBoolean(KEY_CAPTURE_ACTIVE, false)
+            val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val active = prefs.getBoolean(KEY_CAPTURE_ACTIVE, false)
+            val modelReady = prefs.getBoolean(KEY_MODEL_READY, false)
             if (active) {
-                showCaptureStatus()
+                statusText.text = if (modelReady) {
+                    "Protection is active. The on-device NSFW model is analysing sampled screen frames. Alerts are enabled; visual blurring is not implemented yet."
+                } else {
+                    "Screen capture is active, but the on-device AI model has not loaded. Detection is currently unavailable."
+                }
             }
         }
     }
@@ -57,7 +63,7 @@ class MainActivity : Activity() {
         page.addView(title)
 
         val subtitle = TextView(this).apply {
-            text = "On-device content safety"
+            text = "Private, on-device content screening"
             textSize = 16f
             setTextColor(0xFF514B68.toInt())
             setPadding(0, dp(4), 0, dp(22))
@@ -65,7 +71,7 @@ class MainActivity : Activity() {
         page.addView(subtitle)
 
         val statusHeading = TextView(this).apply {
-            text = "Capture test"
+            text = "Protection status"
             textSize = 18f
             setTextColor(0xFF21166F.toInt())
             typeface = android.graphics.Typeface.DEFAULT_BOLD
@@ -73,23 +79,23 @@ class MainActivity : Activity() {
         page.addView(statusHeading)
 
         statusText = TextView(this).apply {
-            text = "Screen capture is off. Start the test to grant Android permission and begin a local capture session."
+            text = "Protection is off. Start protection to grant Android screen-capture permission and begin local AI scanning."
             textSize = 15f
             setTextColor(0xFF292637.toInt())
             setPadding(0, dp(10), 0, dp(20))
         }
         page.addView(statusText)
 
-        val startButton = makeButton("Start screen-capture test")
+        val startButton = makeButton("Start protection and AI scanning")
         startButton.setOnClickListener { beginCaptureFlow() }
         page.addView(startButton, buttonParams())
 
-        val stopButton = makeButton("Stop capture")
+        val stopButton = makeButton("Stop protection")
         stopButton.setOnClickListener { stopCapture() }
         page.addView(stopButton, buttonParams())
 
         val limits = TextView(this).apply {
-            text = "What this test does\n\nAfter you approve Android's screen-capture prompt, SafeBrowse starts a visible foreground service and receives display frames locally in memory. The frames are immediately discarded; they are not saved or uploaded.\n\nDetection is not enabled yet\n\nThis build does not classify explicit images or video, send content alerts, or blur anything. The capture test verifies the Android screen-capture pipeline only. Some secure app surfaces may appear blank or be excluded by Android."
+            text = "How scanning works\n\nSafeBrowse samples the captured display approximately every 1.5 seconds and runs a small image-classification model locally on your phone. A high model score triggers a notification. Frames are processed in memory and discarded; they are not saved or uploaded. The model is included in the APK, so detection does not need a cloud API or model download after installation.\n\nModel limitations\n\nThis first classifier is designed mainly for pornographic imagery. It can miss explicit content, especially small images, and can flag safe content by mistake. It does not reliably identify every type of nudity, drawings, cartoons, or graphic violence. Detection is not continuous at every video frame. Blurring and selective overlays are not implemented in this version. Android may exclude secure app surfaces from screen capture."
             textSize = 14f
             setTextColor(0xFF514B68.toInt())
             setPadding(0, dp(20), 0, dp(12))
@@ -131,9 +137,9 @@ class MainActivity : Activity() {
                     } else {
                         startService(serviceIntent)
                     }
-                    statusText.text = "Starting the capture service… Android will show a persistent notification while capture is active."
+                    statusText.text = "Starting protection. The AI model is loading; watch for the updated SafeBrowse notification."
                 } catch (e: Exception) {
-                    statusText.text = "Could not start screen capture: ${e.message ?: "unknown error"}"
+                    statusText.text = "Could not start screen scanning: ${e.message ?: "unknown error"}"
                 }
             } else {
                 statusText.text = "Screen-capture permission was not granted. No screen content is accessed."
@@ -151,7 +157,7 @@ class MainActivity : Activity() {
             if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
                 requestScreenCaptureConsent()
             } else {
-                statusText.text = "Notifications are needed to show the required ongoing capture-service notice. Enable notifications for SafeBrowse and try again."
+                statusText.text = "Notifications are needed for the ongoing protection status and detection alerts. Enable notifications for SafeBrowse and try again."
             }
         }
     }
@@ -161,11 +167,7 @@ class MainActivity : Activity() {
             action = ScreenCaptureService.ACTION_STOP
         }
         startService(intent)
-        statusText.text = "Capture stop requested. Android will close the capture session and its ongoing notification."
-    }
-
-    private fun showCaptureStatus() {
-        statusText.text = "Capture service is active. Display frames are being received in memory and discarded locally. Explicit-content detection and blur are not enabled in this build."
+        statusText.text = "Stop requested. SafeBrowse will close the capture session and end local AI scanning."
     }
 
     private fun makeButton(label: String) = Button(this).apply {
