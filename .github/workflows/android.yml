@@ -105,7 +105,6 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           tag_name: latest-debug
-          target_commitish: ${{ github.sha }}
           name: SafeBrowse Latest Debug Build
           body: |
             Automatically updated debug build of SafeBrowse.
