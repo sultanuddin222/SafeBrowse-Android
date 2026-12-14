@@ -57,7 +57,7 @@ jobs:
 
           model = Path("app/src/main/assets/nsfw.tflite")
           data = model.read_bytes()
-          git_blob = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\\0" + data).hexdigest()
+          git_blob = hashlib.sha1(b"blob " + str(len(data)).encode() + bytes([0]) + data).hexdigest()
           expected_size = 23591976
           expected_blob = "9583ed20d47ded82738891744c7983b3fe1f2bd3"
           if len(data) != expected_size or git_blob != expected_blob:
@@ -114,8 +114,8 @@ jobs:
         id: app_version
         shell: bash
         run: |
-          VERSION_NAME="$(sed -n 's/^[[:space:]]*versionName = "\\(.*\\)"/\\1/p' app/build.gradle.kts | head -n 1)"
-          VERSION_CODE="$(sed -n 's/^[[:space:]]*versionCode = \\([0-9][0-9]*\\)/\\1/p' app/build.gradle.kts | head -n 1)"
+          VERSION_NAME="$(awk -F'"' '/versionName = / { print $2; exit }' app/build.gradle.kts)"
+          VERSION_CODE="$(awk -F' = ' '/versionCode = / { print $2; exit }' app/build.gradle.kts)"
           if [ -z "$VERSION_NAME" ] || [ -z "$VERSION_CODE" ]; then
             echo "Could not read versionName/versionCode from app/build.gradle.kts"
             exit 1
