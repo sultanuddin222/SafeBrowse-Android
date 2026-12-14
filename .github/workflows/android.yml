@@ -79,6 +79,24 @@ jobs:
       - name: Prepare consistently named APK
         run: cp app/build/outputs/apk/debug/app-debug.apk SafeBrowse-debug-apk.apk
 
+      - name: Read app version for Obtainium release
+        id: app_version
+        shell: bash
+        run: |
+          VERSION_NAME="$(sed -n 's/^[[:space:]]*versionName = "\(.*\)"/\1/p' app/build.gradle.kts | head -n 1)"
+          VERSION_CODE="$(sed -n 's/^[[:space:]]*versionCode = \([0-9][0-9]*\)/\1/p' app/build.gradle.kts | head -n 1)"
+          if [ -z "$VERSION_NAME" ] || [ -z "$VERSION_CODE" ]; then
+            echo "Could not read versionName/versionCode from app/build.gradle.kts"
+            exit 1
+          fi
+          VERSIONED_APK="SafeBrowse-v${VERSION_NAME}.apk"
+          cp SafeBrowse-debug-apk.apk "$VERSIONED_APK"
+          echo "name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "apk=$VERSIONED_APK" >> "$GITHUB_OUTPUT"
+          echo "Prepared $VERSIONED_APK (versionCode $VERSION_CODE)"
+
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
@@ -117,5 +135,26 @@ jobs:
           # GitHub does not allow a pre-release to be marked as the latest release.
           make_latest: false
           files: SafeBrowse-debug-apk.apk
+          fail_on_unmatched_files: true
+          overwrite_files: true
+
+      # Publish a normal, versioned GitHub release so Obtainium can detect it
+      # even when pre-release tracking is disabled.
+      - name: Publish versioned release for Obtainium
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: v${{ steps.app_version.outputs.name }}
+          name: SafeBrowse v${{ steps.app_version.outputs.name }}
+          body: |
+            SafeBrowse Android release v${{ steps.app_version.outputs.name }}.
+
+            Android version code: ${{ steps.app_version.outputs.code }}
+            Source commit: ${{ github.sha }}
+            Built automatically by GitHub Actions.
+
+            All screen-frame processing is performed locally on the device. This debug build is not production-signed.
+          prerelease: false
+          make_latest: true
+          files: ${{ steps.app_version.outputs.apk }}
           fail_on_unmatched_files: true
           overwrite_files: true
