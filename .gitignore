@@ -1,0 +1,9 @@
+# Local Android signing material — never commit these files
+*.jks
+*.keystore
+app/safebrowse-release.jks
+
+# Local Android Studio / Gradle files
+local.properties
+.gradle/
+**/build/
