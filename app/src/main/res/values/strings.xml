@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">SafeBrowse</string>
+    <string name="accessibility_service_description">Allows SafeBrowse to use the system Home action and, when you enable it, the Lock screen action for your selected protection level. It does not read other apps' text or screen contents.</string>
 </resources>

@@ -20,6 +20,10 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.SystemClock
+import android.provider.Settings
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class ScreenCaptureService : Service() {
 
@@ -43,11 +47,19 @@ class ScreenCaptureService : Service() {
         private const val KEY_LAST_INFERENCE_MS = "last_inference_ms"
         private const val KEY_LAST_FRAME_WIDTH = "last_frame_width"
         private const val KEY_LAST_FRAME_HEIGHT = "last_frame_height"
+        private const val KEY_PROTECTION_SEVERITY = "protection_severity"
+        private const val KEY_AUTO_ESCALATE = "auto_escalate"
+        private const val KEY_LOCK_AFTER_EXTREME = "lock_after_extreme"
+        private const val KEY_TODAY_DATE = "today_date"
+        private const val KEY_TODAY_DETECTIONS = "today_detections"
+        private const val KEY_ESCALATION_WINDOW_START = "escalation_window_start"
+        private const val KEY_ESCALATION_EVENT_COUNT = "escalation_event_count"
 
         private const val SAMPLE_INTERVAL_MS = 1800L
         private const val STATUS_UPDATE_INTERVAL_MS = 10000L
         private const val NSFW_THRESHOLD = 0.65f
         private const val RESET_THRESHOLD = 0.45f
+        private const val ESCALATION_WINDOW_MS = 15 * 60 * 1000L
     }
 
     private var projection: MediaProjection? = null
@@ -55,6 +67,7 @@ class ScreenCaptureService : Service() {
     private var virtualDisplay: VirtualDisplay? = null
     private var workerThread: HandlerThread? = null
     private var workerHandler: Handler? = null
+    private lateinit var warningOverlayController: WarningOverlayController
 
     @Volatile private var classifier: NsfwClassifier? = null
     @Volatile private var modelError: String? = null
@@ -76,6 +89,7 @@ class ScreenCaptureService : Service() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannels()
+        warningOverlayController = WarningOverlayController(this)
         workerThread = HandlerThread("SafeBrowseInference").also { it.start() }
         workerHandler = Handler(workerThread!!.looper)
     }
@@ -246,10 +260,83 @@ class ScreenCaptureService : Service() {
         updateCaptureNotification("Scanning issue: ${message.take(100)}")
     }
 
+    /**
+     * Stores only timestamps/counts for optional escalation and daily accountability.
+     * No app names, URLs, screenshots, or page content are recorded.
+     */
+    private fun recordDetectionAndResolveSeverity(): ProtectionSeverity {
+        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(now))
+        val previousDate = prefs.getString(KEY_TODAY_DATE, "")
+        val todayCount = if (previousDate == today) {
+            prefs.getInt(KEY_TODAY_DETECTIONS, 0) + 1
+        } else 1
+
+        var windowStart = prefs.getLong(KEY_ESCALATION_WINDOW_START, 0L)
+        var eventCount = prefs.getInt(KEY_ESCALATION_EVENT_COUNT, 0)
+        if (windowStart == 0L || now < windowStart || now - windowStart > ESCALATION_WINDOW_MS) {
+            windowStart = now
+            eventCount = 0
+        }
+        eventCount += 1
+
+        val base = ProtectionSeverity.fromPreference(
+            prefs.getString(KEY_PROTECTION_SEVERITY, ProtectionSeverity.LOW.name)
+        )
+        val extraLevels = if (prefs.getBoolean(KEY_AUTO_ESCALATE, false)) {
+            (eventCount - 1).coerceAtMost(4)
+        } else 0
+        val resolved = ProtectionSeverity.values()[
+            (base.ordinal + extraLevels).coerceAtMost(ProtectionSeverity.EXTREME.ordinal)
+        ]
+
+        prefs.edit()
+            .putString(KEY_TODAY_DATE, today)
+            .putInt(KEY_TODAY_DETECTIONS, todayCount)
+            .putLong(KEY_ESCALATION_WINDOW_START, windowStart)
+            .putInt(KEY_ESCALATION_EVENT_COUNT, eventCount)
+            .apply()
+        return resolved
+    }
+
     private fun showDetectionAlert(score: Float) {
+        val severity = recordDetectionAndResolveSeverity()
+        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val lockAfterExtreme = severity == ProtectionSeverity.EXTREME &&
+            prefs.getBoolean(KEY_LOCK_AFTER_EXTREME, false)
+
+        if (severity == ProtectionSeverity.LOW) {
+            showDetectionNotification(score, severity, null)
+            return
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+            showDetectionNotification(
+                score,
+                severity,
+                "Enable Display over other apps in SafeBrowse settings to show the popup."
+            )
+            return
+        }
+
+        if (severity.movesToHome) {
+            // Android allows an Accessibility Service to send Home, not force-stop another app.
+            SafeBrowseAccessibilityService.goHome()
+        }
+
+        warningOverlayController.show(severity) {
+            if (lockAfterExtreme) SafeBrowseAccessibilityService.lockDevice()
+        }
+    }
+
+    private fun showDetectionNotification(
+        score: Float,
+        severity: ProtectionSeverity,
+        extraMessage: String?
+    ) {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val percent = (score * 100).toInt()
-
         val openIntent = PendingIntent.getActivity(
             this,
             nextAlertNotificationId,
@@ -257,15 +344,17 @@ class ScreenCaptureService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val detail = buildString {
+            append(severity.warningMessage)
+            append(" Classifier score: $percent%. This is an automated estimate and can be wrong.")
+            if (!extraMessage.isNullOrBlank()) append(" $extraMessage")
+        }
+
         val notification = Notification.Builder(this, ALERT_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_dialog_alert)
-            .setContentTitle("SafeBrowse detected potentially explicit content")
-            .setContentText("On-device classifier score: $percent%. Review the current screen.")
-            .setStyle(
-                Notification.BigTextStyle().bigText(
-                    "SafeBrowse detected a screen region that the on-device model classified as potentially explicit ($percent%). This is an automated estimate and can be wrong."
-                )
-            )
+            .setContentTitle("SafeBrowse • " + severity.title + " warning")
+            .setContentText(detail.take(160))
+            .setStyle(Notification.BigTextStyle().bigText(detail))
             .setContentIntent(openIntent)
             .setAutoCancel(true)
             .setCategory(Notification.CATEGORY_ALARM)
@@ -283,6 +372,9 @@ class ScreenCaptureService : Service() {
     private fun stopCaptureSession(stopProjection: Boolean) {
         if (isStopping) return
         isStopping = true
+        if (::warningOverlayController.isInitialized) {
+            warningOverlayController.dismissImmediately()
+        }
 
         try {
             virtualDisplay?.release()
