@@ -22,6 +22,13 @@ class MainActivity : Activity() {
         private const val PREFS_NAME = "safebrowse_state"
         private const val KEY_CAPTURE_ACTIVE = "capture_active"
         private const val KEY_MODEL_READY = "model_ready"
+        private const val KEY_LAST_SCORE = "last_score"
+        private const val KEY_FRAMES_SCANNED = "frames_scanned"
+        private const val KEY_LAST_ERROR = "last_error"
+        private const val KEY_LAST_SCAN_TIME = "last_scan_time"
+        private const val KEY_LAST_INFERENCE_MS = "last_inference_ms"
+        private const val KEY_LAST_FRAME_WIDTH = "last_frame_width"
+        private const val KEY_LAST_FRAME_HEIGHT = "last_frame_height"
     }
 
     private lateinit var statusText: TextView
@@ -33,17 +40,36 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (::statusText.isInitialized) {
-            val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val active = prefs.getBoolean(KEY_CAPTURE_ACTIVE, false)
-            val modelReady = prefs.getBoolean(KEY_MODEL_READY, false)
-            if (active) {
-                statusText.text = if (modelReady) {
-                    "Protection is active. The on-device NSFW model is analysing sampled screen frames. Alerts are enabled; visual blurring is not implemented yet."
-                } else {
-                    "Screen capture is active, but the on-device AI model has not loaded. Detection is currently unavailable."
-                }
+        if (::statusText.isInitialized) refreshStatus()
+    }
+
+    private fun refreshStatus() {
+        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val active = prefs.getBoolean(KEY_CAPTURE_ACTIVE, false)
+        val modelReady = prefs.getBoolean(KEY_MODEL_READY, false)
+        val scans = prefs.getInt(KEY_FRAMES_SCANNED, 0)
+        val score = (prefs.getFloat(KEY_LAST_SCORE, 0f) * 100).toInt()
+        val error = prefs.getString(KEY_LAST_ERROR, "").orEmpty()
+        val lastScan = prefs.getLong(KEY_LAST_SCAN_TIME, 0L)
+        val inferenceMs = prefs.getLong(KEY_LAST_INFERENCE_MS, 0L)
+        val width = prefs.getInt(KEY_LAST_FRAME_WIDTH, 0)
+        val height = prefs.getInt(KEY_LAST_FRAME_HEIGHT, 0)
+
+        statusText.text = when {
+            active && modelReady -> buildString {
+                append("Protection is active. The on-device model scans 8 overlapping screen regions about every 1.8 seconds.\n\n")
+                append("Diagnostic details\n")
+                append("Scanned frames: $scans\n")
+                append("Latest NSFW score: $score%\n")
+                append("Last inference: ${inferenceMs} ms\n")
+                append("Capture size: ${width} × $height\n")
+                if (lastScan > 0L) append("Last scan: ${java.text.DateFormat.getTimeInstance().format(java.util.Date(lastScan))}\n")
+                if (error.isNotBlank()) append("\nLast issue: $error\n")
+                append("\nA score below the alert threshold does not prove content is safe. This model can still miss content.")
             }
+            active -> "Screen capture is active, but the on-device AI model is not ready. Detection is currently unavailable.\n\n$error"
+            error.isNotBlank() -> "Protection is off. Last reported issue:\n$error"
+            else -> "Protection is off. Start protection to grant Android screen-capture permission and begin local AI scanning."
         }
     }
 
@@ -71,7 +97,7 @@ class MainActivity : Activity() {
         page.addView(subtitle)
 
         val statusHeading = TextView(this).apply {
-            text = "Protection status"
+            text = "Protection status and diagnostics"
             textSize = 18f
             setTextColor(0xFF21166F.toInt())
             typeface = android.graphics.Typeface.DEFAULT_BOLD
@@ -95,7 +121,7 @@ class MainActivity : Activity() {
         page.addView(stopButton, buttonParams())
 
         val limits = TextView(this).apply {
-            text = "How scanning works\n\nSafeBrowse samples the captured display approximately every 1.5 seconds and runs a small image-classification model locally on your phone. A high model score triggers a notification. Frames are processed in memory and discarded; they are not saved or uploaded. The model is included in the APK, so detection does not need a cloud API or model download after installation.\n\nModel limitations\n\nThis first classifier is designed mainly for pornographic imagery. It can miss explicit content, especially small images, and can flag safe content by mistake. It does not reliably identify every type of nudity, drawings, cartoons, or graphic violence. Detection is not continuous at every video frame. Blurring and selective overlays are not implemented in this version. Android may exclude secure app surfaces from screen capture."
+            text = "How scanning works\n\nSafeBrowse captures the screen only after Android permission is granted. It now checks 8 overlapping regions of each sampled frame instead of shrinking the entire phone screen into one thumbnail. The highest region score is used. Processing happens on-device; frames are not saved or uploaded.\n\nKnown limitations\n\nThe model is designed mainly for pornographic imagery and can still miss explicit content or flag safe content by mistake. Video is sampled, not analysed at every frame. Small images, fast changes, secure app surfaces, and apps that restrict screen capture may be missed. Selective blurring of another app is not implemented."
             textSize = 14f
             setTextColor(0xFF514B68.toInt())
             setPadding(0, dp(20), 0, dp(12))
@@ -137,7 +163,7 @@ class MainActivity : Activity() {
                     } else {
                         startService(serviceIntent)
                     }
-                    statusText.text = "Starting protection. The AI model is loading; watch for the updated SafeBrowse notification."
+                    statusText.text = "Starting protection. The AI model is loading; the status notification will change when scanning is ready."
                 } catch (e: Exception) {
                     statusText.text = "Could not start screen scanning: ${e.message ?: "unknown error"}"
                 }
