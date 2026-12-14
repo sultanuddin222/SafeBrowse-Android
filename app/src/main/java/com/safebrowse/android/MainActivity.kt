@@ -78,6 +78,8 @@ class MainActivity : Activity() {
         statusText.text = when {
             active && modelReady -> buildString {
                 append("Protection is active. The on-device model scans 8 overlapping screen regions about every 1.8 seconds.\n\n")
+                append("Selected response: ${severity.title}\n")
+                append("Detections today: $todayCount\n\n")
                 append("Diagnostic details\n")
                 append("Scanned frames: $scans\n")
                 append("Latest NSFW score: $score%\n")
