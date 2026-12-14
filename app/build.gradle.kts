@@ -11,8 +11,26 @@ android {
         applicationId = "com.safebrowse.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.4.1"
+        versionCode = 6
+        versionName = "0.4.2"
+    }
+
+    // This keystore is restored by GitHub Actions from repository secrets.
+    // Keep app/safebrowse-release.jks out of version control.
+    signingConfigs {
+        create("release") {
+            storeFile = file("safebrowse-release.jks")
+            storePassword = System.getenv("SAFE_BROWSE_KEYSTORE_PASSWORD") ?: ""
+            keyAlias = "safebrowse-release"
+            keyPassword = System.getenv("SAFE_BROWSE_KEYSTORE_PASSWORD") ?: ""
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            signingConfig = signingConfigs.getByName("release")
+            isMinifyEnabled = false
+        }
     }
 
     androidResources {
