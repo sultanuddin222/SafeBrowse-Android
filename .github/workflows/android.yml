@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build:
-    name: Build debug APK
+    name: Build debug and signed release APKs
     runs-on: ubuntu-latest
     concurrency:
       group: safebrowse-latest-debug
@@ -25,8 +25,6 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      # GitHub-hosted Ubuntu images already contain Android command-line tools.
-      # Install only the SDK packages required by this project.
       - name: Install Android SDK packages
         shell: bash
         run: |
@@ -59,8 +57,7 @@ jobs:
 
           model = Path("app/src/main/assets/nsfw.tflite")
           data = model.read_bytes()
-          # Verify the immutable Git blob object ID for the pinned upstream file.
-          git_blob = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
+          git_blob = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\\0" + data).hexdigest()
           expected_size = 23591976
           expected_blob = "9583ed20d47ded82738891744c7983b3fe1f2bd3"
           if len(data) != expected_size or git_blob != expected_blob:
@@ -68,34 +65,67 @@ jobs:
           print(f"Verified NSFW model: {len(data):,} bytes; upstream Git blob {git_blob}")
           PY
 
+      - name: Restore permanent Android signing key
+        env:
+          SAFE_BROWSE_KEYSTORE_BASE64: ${{ secrets.SAFE_BROWSE_KEYSTORE_BASE64 }}
+        shell: bash
+        run: |
+          if [ -z "$SAFE_BROWSE_KEYSTORE_BASE64" ]; then
+            echo "Missing SAFE_BROWSE_KEYSTORE_BASE64 GitHub Actions secret."
+            exit 1
+          fi
+          printf '%s' "$SAFE_BROWSE_KEYSTORE_BASE64" | base64 --decode > app/safebrowse-release.jks
+          chmod 600 app/safebrowse-release.jks
+          test -s app/safebrowse-release.jks
+          echo "Restored the permanent Android signing keystore."
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
 
-      - name: Build debug APK
-        run: gradle --no-daemon assembleDebug
+      - name: Build debug and signed release APKs
+        env:
+          SAFE_BROWSE_KEYSTORE_PASSWORD: ${{ secrets.SAFE_BROWSE_KEYSTORE_PASSWORD }}
+        shell: bash
+        run: |
+          if [ -z "$SAFE_BROWSE_KEYSTORE_PASSWORD" ]; then
+            echo "Missing SAFE_BROWSE_KEYSTORE_PASSWORD GitHub Actions secret."
+            exit 1
+          fi
+          gradle --no-daemon assembleDebug assembleRelease
 
-      - name: Prepare consistently named APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk SafeBrowse-debug-apk.apk
+      - name: Verify signed release APK
+        shell: bash
+        run: |
+          APK="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -s "$APK" ]; then
+            echo "Signed release APK was not generated."
+            exit 1
+          fi
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
+
+      - name: Prepare consistently named APKs
+        shell: bash
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk SafeBrowse-debug-apk.apk
 
       - name: Read app version for Obtainium release
         id: app_version
         shell: bash
         run: |
-          VERSION_NAME="$(sed -n 's/^[[:space:]]*versionName = "\(.*\)"/\1/p' app/build.gradle.kts | head -n 1)"
-          VERSION_CODE="$(sed -n 's/^[[:space:]]*versionCode = \([0-9][0-9]*\)/\1/p' app/build.gradle.kts | head -n 1)"
+          VERSION_NAME="$(sed -n 's/^[[:space:]]*versionName = "\\(.*\\)"/\\1/p' app/build.gradle.kts | head -n 1)"
+          VERSION_CODE="$(sed -n 's/^[[:space:]]*versionCode = \\([0-9][0-9]*\\)/\\1/p' app/build.gradle.kts | head -n 1)"
           if [ -z "$VERSION_NAME" ] || [ -z "$VERSION_CODE" ]; then
             echo "Could not read versionName/versionCode from app/build.gradle.kts"
             exit 1
           fi
           VERSIONED_APK="SafeBrowse-v${VERSION_NAME}.apk"
-          cp SafeBrowse-debug-apk.apk "$VERSIONED_APK"
+          cp app/build/outputs/apk/release/app-release.apk "$VERSIONED_APK"
           echo "name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
           echo "code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
           echo "apk=$VERSIONED_APK" >> "$GITHUB_OUTPUT"
-          echo "Prepared $VERSIONED_APK (versionCode $VERSION_CODE)"
-
+          echo "Prepared signed $VERSIONED_APK (versionCode $VERSION_CODE)"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -105,10 +135,11 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      # Keep the rolling tag pointed at the exact source commit used for this APK.
+      # Keep the rolling debug tag pointing to the exact source commit used for this APK.
       - name: Update rolling latest-debug tag
         env:
           GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
           if gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/latest-debug" \
             -f sha="$GITHUB_SHA" -F force=true --silent; then
@@ -130,17 +161,14 @@ jobs:
             Source commit: ${{ github.sha }}
             Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
-            This is a pre-release/debug APK, not a production-signed release.
+            This is a debug APK for testing. Obtainium users should use the normal versioned release.
           prerelease: true
-          # GitHub does not allow a pre-release to be marked as the latest release.
           make_latest: false
           files: SafeBrowse-debug-apk.apk
           fail_on_unmatched_files: true
           overwrite_files: true
 
-      # Publish a normal, versioned GitHub release so Obtainium can detect it
-      # even when pre-release tracking is disabled.
-      - name: Publish versioned release for Obtainium
+      - name: Publish signed versioned release for Obtainium
         uses: softprops/action-gh-release@v3
         with:
           tag_name: v${{ steps.app_version.outputs.name }}
@@ -152,7 +180,8 @@ jobs:
             Source commit: ${{ github.sha }}
             Built automatically by GitHub Actions.
 
-            All screen-frame processing is performed locally on the device. This debug build is not production-signed.
+            This APK is signed with SafeBrowse's permanent release signing key. Future updates must use the same key.
+            All screen-frame processing remains on-device.
           prerelease: false
           make_latest: true
           files: ${{ steps.app_version.outputs.apk }}
