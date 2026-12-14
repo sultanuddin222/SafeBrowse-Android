@@ -6,12 +6,15 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
     name: Build debug APK
     runs-on: ubuntu-latest
+    concurrency:
+      group: safebrowse-latest-debug
+      cancel-in-progress: false
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -57,7 +60,7 @@ jobs:
           model = Path("app/src/main/assets/nsfw.tflite")
           data = model.read_bytes()
           # Verify the immutable Git blob object ID for the pinned upstream file.
-          git_blob = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
+          git_blob = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\\0" + data).hexdigest()
           expected_size = 23591976
           expected_blob = "9583ed20d47ded82738891744c7983b3fe1f2bd3"
           if len(data) != expected_size or git_blob != expected_blob:
@@ -73,10 +76,44 @@ jobs:
       - name: Build debug APK
         run: gradle --no-daemon assembleDebug
 
-      - name: Upload APK
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: SafeBrowse-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+
+      # Keep the rolling tag pointed at the exact source commit used for this APK.
+      - name: Update rolling latest-debug tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/latest-debug" \
+            -f sha="$GITHUB_SHA" -F force=true --silent; then
+            echo "Updated latest-debug tag to $GITHUB_SHA"
+          else
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f ref="refs/tags/latest-debug" -f sha="$GITHUB_SHA" --silent
+            echo "Created latest-debug tag at $GITHUB_SHA"
+          fi
+
+      - name: Publish GitHub pre-release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: latest-debug
+          target_commitish: ${{ github.sha }}
+          name: SafeBrowse Latest Debug Build
+          body: |
+            Automatically updated debug build of SafeBrowse.
+
+            Source commit: ${{ github.sha }}
+            Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+            This is a pre-release/debug APK, not a production-signed release.
+          prerelease: true
+          # GitHub does not allow a pre-release to be marked as the latest release.
+          make_latest: false
+          files: app/build/outputs/apk/debug/app-debug.apk
+          fail_on_unmatched_files: true
+          overwrite_files: true
