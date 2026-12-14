@@ -60,7 +60,7 @@ jobs:
           model = Path("app/src/main/assets/nsfw.tflite")
           data = model.read_bytes()
           # Verify the immutable Git blob object ID for the pinned upstream file.
-          git_blob = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\\0" + data).hexdigest()
+          git_blob = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
           expected_size = 23591976
           expected_blob = "9583ed20d47ded82738891744c7983b3fe1f2bd3"
           if len(data) != expected_size or git_blob != expected_blob:
