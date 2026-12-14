@@ -14,11 +14,13 @@ import java.nio.channels.FileChannel
 /**
  * Yahoo Open NSFW-derived two-class TFLite classifier.
  *
- * The model expects a 224x224 image converted to BGR float values and
- * mean-subtracted using the VGG constants used by the upstream Android port.
- * Model output is [safe, nsfw].
+ * A complete phone screenshot is a poor input for an image classifier: the
+ * actual post/photo can become tiny after resizing the full screen. We split
+ * the display into overlapping, near-square regions and use the highest
+ * NSFW score from those regions.
  *
- * Only the current Image is read. No image or frame is written to storage.
+ * The model expects 224x224 BGR float values with the original VGG means.
+ * Only the current Image is read; frames are never saved or uploaded.
  */
 internal class NsfwClassifier(context: Context) : Closeable {
 
@@ -26,11 +28,12 @@ internal class NsfwClassifier(context: Context) : Closeable {
         private const val MODEL_FILE = "nsfw.tflite"
         private const val INPUT_SIZE = 224
         private const val RESIZE_SIZE = 256
-        private const val CHANNELS = 3
 
         private const val BLUE_MEAN = 103.939f
         private const val GREEN_MEAN = 116.779f
         private const val RED_MEAN = 123.68f
+
+        private const val GRID_OVERLAP = 1.15f
     }
 
     private val interpreter: Interpreter
@@ -52,7 +55,7 @@ internal class NsfwClassifier(context: Context) : Closeable {
         )
 
         val inputShape = interpreter.getInputTensor(0).shape()
-        require(inputShape.contentEquals(intArrayOf(1, INPUT_SIZE, INPUT_SIZE, CHANNELS))) {
+        require(inputShape.contentEquals(intArrayOf(1, INPUT_SIZE, INPUT_SIZE, 3))) {
             "Unexpected model input shape: ${inputShape.contentToString()}"
         }
 
@@ -62,20 +65,59 @@ internal class NsfwClassifier(context: Context) : Closeable {
         }
     }
 
+    /**
+     * Classifies eight overlapping regions of the captured display.
+     * Returns the highest NSFW score among them.
+     */
     fun classify(image: Image): Float {
-        val input = imageToModelInput(image)
-        val output = Array(1) { FloatArray(2) }
-
-        interpreter.run(input, output)
-
-        // This model's second output is the NSFW probability.
-        val score = output[0][1]
-        return if (score.isFinite()) score.coerceIn(0f, 1f) else 0f
-    }
-
-    private fun imageToModelInput(image: Image): ByteBuffer {
         require(image.planes.isNotEmpty()) { "Captured frame has no image plane." }
 
+        val frame = imageToBitmap(image)
+        try {
+            val width = frame.width
+            val height = frame.height
+
+            // Keep the scanning regions close to square on both portrait and
+            // landscape displays, rather than stretching the whole screen.
+            val columns = if (width >= height) 4 else 2
+            val rows = if (width >= height) 2 else 4
+
+            val baseTileWidth = (width.toFloat() / columns).toInt().coerceAtLeast(1)
+            val baseTileHeight = (height.toFloat() / rows).toInt().coerceAtLeast(1)
+            val tileWidth = (baseTileWidth * GRID_OVERLAP).toInt().coerceAtMost(width)
+            val tileHeight = (baseTileHeight * GRID_OVERLAP).toInt().coerceAtMost(height)
+
+            var highestScore = 0f
+            for (row in 0 until rows) {
+                for (column in 0 until columns) {
+                    val left = (column * baseTileWidth).coerceAtMost(width - 1)
+                    val top = (row * baseTileHeight).coerceAtMost(height - 1)
+                    val cropWidth = tileWidth.coerceAtMost(width - left)
+                    val cropHeight = tileHeight.coerceAtMost(height - top)
+
+                    val region = Bitmap.createBitmap(
+                        frame, left, top, cropWidth, cropHeight
+                    )
+                    val resized = Bitmap.createScaledBitmap(
+                        region, RESIZE_SIZE, RESIZE_SIZE, true
+                    )
+                    if (resized !== region) region.recycle()
+
+                    try {
+                        val score = classifyBitmap(resized)
+                        if (score > highestScore) highestScore = score
+                    } finally {
+                        resized.recycle()
+                    }
+                }
+            }
+            return highestScore
+        } finally {
+            frame.recycle()
+        }
+    }
+
+    private fun imageToBitmap(image: Image): Bitmap {
         val width = image.width
         val height = image.height
         val plane = image.planes[0]
@@ -83,7 +125,9 @@ internal class NsfwClassifier(context: Context) : Closeable {
         val rowStride = plane.rowStride
         val pixelStride = plane.pixelStride
 
-        require(pixelStride >= 4) { "Unsupported capture pixel stride: $pixelStride" }
+        require(pixelStride >= 4) {
+            "Unsupported capture pixel stride: $pixelStride"
+        }
 
         val pixels = IntArray(width * height)
         for (y in 0 until height) {
@@ -100,19 +144,12 @@ internal class NsfwClassifier(context: Context) : Closeable {
             }
         }
 
-        val fullBitmap = Bitmap.createBitmap(
-            pixels,
-            0,
-            width,
-            width,
-            height,
-            Bitmap.Config.ARGB_8888
+        return Bitmap.createBitmap(
+            pixels, 0, width, width, height, Bitmap.Config.ARGB_8888
         )
-        val resized = Bitmap.createScaledBitmap(fullBitmap, RESIZE_SIZE, RESIZE_SIZE, true)
-        if (resized !== fullBitmap) {
-            fullBitmap.recycle()
-        }
+    }
 
+    private fun classifyBitmap(resized: Bitmap): Float {
         val crop = IntArray(INPUT_SIZE * INPUT_SIZE)
         val cropOffset = (RESIZE_SIZE - INPUT_SIZE) / 2
         resized.getPixels(
@@ -124,20 +161,23 @@ internal class NsfwClassifier(context: Context) : Closeable {
             INPUT_SIZE,
             INPUT_SIZE
         )
-        resized.recycle()
 
         val input = ByteBuffer.allocateDirect(
-            INPUT_SIZE * INPUT_SIZE * CHANNELS * 4
+            INPUT_SIZE * INPUT_SIZE * 3 * 4
         ).order(ByteOrder.nativeOrder())
 
         for (color in crop) {
-            // The reference model's input order is BGR, with VGG mean subtraction.
             input.putFloat(Color.blue(color) - BLUE_MEAN)
             input.putFloat(Color.green(color) - GREEN_MEAN)
             input.putFloat(Color.red(color) - RED_MEAN)
         }
         input.rewind()
-        return input
+
+        val output = Array(1) { FloatArray(2) }
+        interpreter.run(input, output)
+
+        val score = output[0][1]
+        return if (score.isFinite()) score.coerceIn(0f, 1f) else 0f
     }
 
     override fun close() {
