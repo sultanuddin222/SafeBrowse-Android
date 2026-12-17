@@ -49,8 +49,14 @@ class ScreenCaptureService : Service() {
         private const val MODE_NOTIFICATION = "notification"
         private const val MODE_POPUP = "popup"
         private const val DEFAULT_THRESHOLD = 90
-        private const val SAMPLE_INTERVAL_MS = 1800L
-        private const val CONFIRMATION_FRAMES = 2
+        private const val ACTIVE_SAMPLE_INTERVAL_MS = 850L
+        private const val STATIC_SAMPLE_INTERVAL_MS = 2200L
+        private const val CHANGE_CHECK_INTERVAL_MS = 500L
+        private const val FAST_SAMPLING_HOLD_MS = 4_000L
+        private const val CONFIRMATION_WINDOW_FRAMES = 3
+        private const val CONFIRMATION_REQUIRED_FRAMES = 2
+        private const val SINGLE_FRAME_SCORE = 0.98f
+        private const val SINGLE_FRAME_DETECTOR_CONFIDENCE = 0.80f
 
         private const val NOTIFICATION_COLOR = 0xFF3420AD.toInt()
     }
@@ -64,10 +70,13 @@ class ScreenCaptureService : Service() {
     private lateinit var warningOverlayController: WarningOverlayController
 
     @Volatile private var classifier: NsfwClassifier? = null
+    @Volatile private var detector: NsfwDetector? = null
     @Volatile private var isStopping = false
+    private val frameChangeDetector = FrameChangeDetector()
+    private val recentFrameMatches = java.util.ArrayDeque<Boolean>()
     private var lastSampleAt = 0L
-    private var frameCount = 0
-    private var consecutiveHighScores = 0
+    private var lastChangeCheckAt = 0L
+    private var fastSamplingUntil = 0L
     private var alertLatched = false
 
     private val notificationRefreshRunnable = object : Runnable {
@@ -177,6 +186,12 @@ class ScreenCaptureService : Service() {
                 .putString(KEY_LAST_ERROR, "")
                 .apply()
             TrackerDatabase.get(this).recordProtectionState(true)
+            lastSampleAt = 0L
+            lastChangeCheckAt = 0L
+            fastSamplingUntil = 0L
+            recentFrameMatches.clear()
+            alertLatched = false
+            frameChangeDetector.reset()
             updateProtectionNotification()
             mainHandler.removeCallbacks(notificationRefreshRunnable)
             mainHandler.postDelayed(notificationRefreshRunnable, 60_000L)
@@ -188,21 +203,30 @@ class ScreenCaptureService : Service() {
 
             workerHandler?.post {
                 if (isStopping) return@post
+                var loadedClassifier: NsfwClassifier? = null
+                var loadedDetector: NsfwDetector? = null
                 try {
-                    val loaded = NsfwClassifier(applicationContext)
+                    loadedClassifier = NsfwClassifier(applicationContext)
+                    loadedDetector = NsfwDetector(applicationContext)
                     if (isStopping) {
-                        loaded.close()
+                        loadedDetector.close()
+                        loadedClassifier.close()
                     } else {
-                        classifier = loaded
+                        classifier = loadedClassifier
+                        detector = loadedDetector
                         getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                             .edit().putBoolean(KEY_MODEL_READY, true).putString(KEY_LAST_ERROR, "").apply()
                         updateProtectionNotification()
                     }
                 } catch (e: Exception) {
-                    recordError("On-device detector could not be loaded: " +
+                    try { loadedDetector?.close() } catch (_: Exception) {}
+                    try { loadedClassifier?.close() } catch (_: Exception) {}
+                    recordError("On-device AI models could not be loaded: " +
                         (e.message ?: e.javaClass.simpleName))
                 } catch (e: UnsatisfiedLinkError) {
-                    recordError("TensorFlow Lite runtime is unavailable.")
+                    try { loadedDetector?.close() } catch (_: Exception) {}
+                    try { loadedClassifier?.close() } catch (_: Exception) {}
+                    recordError("The on-device AI runtime is unavailable.")
                 }
             }
 
@@ -229,39 +253,75 @@ class ScreenCaptureService : Service() {
 
     private fun consumeFrame(source: ImageReader) {
         var image: Image? = null
+        var frameBitmap: android.graphics.Bitmap? = null
         try {
             image = source.acquireLatestImage() ?: return
             if (isStopping) return
 
             val activeClassifier = classifier ?: return
+            val activeDetector = detector ?: return
             val now = SystemClock.elapsedRealtime()
-            if (now - lastSampleAt < SAMPLE_INTERVAL_MS) return
+
+            if (now - lastChangeCheckAt >= CHANGE_CHECK_INTERVAL_MS) {
+                if (frameChangeDetector.hasChanged(image)) {
+                    fastSamplingUntil = now + FAST_SAMPLING_HOLD_MS
+                }
+                lastChangeCheckAt = now
+            }
+
+            val sampleInterval = if (now < fastSamplingUntil) {
+                ACTIVE_SAMPLE_INTERVAL_MS
+            } else {
+                STATIC_SAMPLE_INTERVAL_MS
+            }
+            if (now - lastSampleAt < sampleInterval) return
             lastSampleAt = now
 
-            val score = activeClassifier.classify(image)
+            frameBitmap = CapturedFrame.toBitmap(image)
+            val candidates = activeDetector.detect(frameBitmap)
+            val assessment = if (candidates.isNotEmpty()) {
+                activeClassifier.classifyCandidates(frameBitmap, candidates)
+            } else {
+                null
+            }
+
             if (isStopping) return
-            frameCount++
 
             val thresholdPercent = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .getInt(KEY_DETECTION_THRESHOLD, DEFAULT_THRESHOLD)
                 .coerceIn(50, 99)
             val threshold = thresholdPercent / 100f
 
-            if (score >= threshold) {
-                consecutiveHighScores++
-                if (consecutiveHighScores >= CONFIRMATION_FRAMES && !alertLatched) {
-                    alertLatched = true
-                    consecutiveHighScores = 0
-                    showDetectionAlert()
-                }
-            } else {
-                consecutiveHighScores = 0
-                if (score < threshold * 0.85f) alertLatched = false
+            val classifierScore = assessment?.classifierScore ?: 0f
+            val detectorConfidence = assessment?.detectorConfidence ?: 0f
+            val matched = classifierScore >= threshold && detectorConfidence >= 0.20f
+
+            recentFrameMatches.addLast(matched)
+            while (recentFrameMatches.size > CONFIRMATION_WINDOW_FRAMES) {
+                recentFrameMatches.removeFirst()
+            }
+
+            val strongSingleFrameMatch = matched &&
+                classifierScore >= maxOf(threshold, SINGLE_FRAME_SCORE) &&
+                detectorConfidence >= SINGLE_FRAME_DETECTOR_CONFIDENCE
+            val matchingFrames = recentFrameMatches.count { it }
+
+            if (!alertLatched &&
+                (strongSingleFrameMatch || matchingFrames >= CONFIRMATION_REQUIRED_FRAMES)
+            ) {
+                alertLatched = true
+                recentFrameMatches.clear()
+                showDetectionAlert()
+            } else if (recentFrameMatches.size >= CONFIRMATION_WINDOW_FRAMES &&
+                matchingFrames == 0
+            ) {
+                alertLatched = false
             }
         } catch (e: Exception) {
             if (!isStopping) recordError("Frame scan failed: " +
                 (e.message ?: e.javaClass.simpleName))
         } finally {
+            frameBitmap?.recycle()
             image?.close()
         }
     }
@@ -327,7 +387,11 @@ class ScreenCaptureService : Service() {
         val cleanup = Runnable {
             try { reader?.close() } catch (_: Exception) {}
             try { classifier?.close() } catch (_: Exception) {}
+            try { detector?.close() } catch (_: Exception) {}
             classifier = null
+            detector = null
+            recentFrameMatches.clear()
+            frameChangeDetector.reset()
 
             if (stopProjection) {
                 projectionToStop?.let { current ->

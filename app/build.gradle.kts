@@ -11,8 +11,8 @@ android {
         applicationId = "com.safebrowse.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "0.7.1"
+        versionCode = 13
+        versionName = "0.8.0"
     }
 
     signingConfigs {
@@ -32,7 +32,7 @@ android {
     }
 
     androidResources {
-        noCompress += "tflite"
+        noCompress += listOf("tflite", "onnx")
     }
 
     compileOptions {
@@ -47,4 +47,5 @@ android {
 
 dependencies {
     implementation("org.tensorflow:tensorflow-lite:2.17.0")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
 }

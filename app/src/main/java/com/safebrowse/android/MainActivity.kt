@@ -288,7 +288,7 @@ class MainActivity : Activity() {
 
         page.addView(sectionTitle("Detection sensitivity"))
         val sensitivityCard = card()
-        thresholdText = label("Trigger at 90% confidence", 15f, TEXT_DARK).apply {
+        thresholdText = label("Classifier threshold: 90%", 15f, TEXT_DARK).apply {
             typeface = Typeface.DEFAULT_BOLD
         }
         sensitivityCard.addView(thresholdText, matchWrap())
@@ -299,7 +299,7 @@ class MainActivity : Activity() {
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                     val value = progress + 50
-                    thresholdText.text = "Trigger at " + value + "%"
+                    thresholdText.text = "Classifier threshold: " + value + "%"
                     if (fromUser) {
                         getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                             .edit().putInt(KEY_DETECTION_THRESHOLD, value).apply()
@@ -311,7 +311,7 @@ class MainActivity : Activity() {
         }
         sensitivityCard.addView(thresholdSeekBar, matchWrap())
         sensitivityCard.addView(label(
-            "Higher percentage means fewer alerts, but may also miss explicit content. SafeBrowse requires two consecutive sampled frames above your threshold before showing an alert.",
+            "SafeBrowse first locates possible explicit regions, then checks each crop with a second on-device image classifier. Usually, matching results in 2 of 3 sampled frames are needed; one very strong match can alert immediately. Scanning speeds up when the screen changes and slows down when it stays still.",
             12f, TEXT_MUTED
         ).apply { setPadding(0, dp(4), 0, 0) }, matchWrap())
         page.addView(sensitivityCard, cardParams())
@@ -929,7 +929,7 @@ class MainActivity : Activity() {
 
         val threshold = prefs.getInt(KEY_DETECTION_THRESHOLD, DEFAULT_THRESHOLD).coerceIn(50, 99)
         if (thresholdSeekBar.progress != threshold - 50) thresholdSeekBar.progress = threshold - 50
-        thresholdText.text = "Trigger at " + threshold + "%"
+        thresholdText.text = "Classifier threshold: " + threshold + "%"
 
         val message = prefs.getString(KEY_CUSTOM_WARNING_MESSAGE, null)
         if (message != null && warningEditText.text.toString() != message) {

@@ -15,11 +15,14 @@ The popup requires the user to grant Android's Display over other apps permissio
 
 ## Detection and sensitivity
 
-The app captures the screen only after the user grants Android MediaProjection consent. It samples a frame about every 1.8 seconds and runs a TensorFlow Lite NSFW classifier entirely on-device. Eight overlapping regions of the display are examined.
+The app captures the screen only after the user grants Android MediaProjection consent. Detection now uses a two-stage on-device cascade:
 
-The default alert threshold is 90%. The user can change it from 50% to 99%. To help suppress isolated false positives, two consecutive sampled frames must meet the threshold before an alert is shown. This reduces some false alerts but may miss content that appears briefly or changes quickly.
+1. An EraX YOLO11 Nano object detector scans overlapping square regions of the captured display and returns localized candidate boxes for five explicit-content classes.
+2. The existing TensorFlow Lite image classifier checks only the candidate crops before SafeBrowse considers a warning.
 
-Captured images are processed in memory and discarded. SafeBrowse does not save or upload screen frames, app names, URLs, or browsing history.
+The sensitivity setting (50%–99%, default 90%) applies to the second-stage classifier score. Usually, matching results in two of the latest three sampled frames are required. A very strong match from both models can trigger immediately. A small in-memory screen-change signature selects a faster sampling interval (about 0.85 seconds) while content is changing and a slower interval (about 2.2 seconds) when it is stable.
+
+All frame conversion, object detection, crop classification, and temporal voting run locally. Captured bitmaps and crops are recycled after inference. SafeBrowse does not save or upload screen frames, detector boxes, app names, URLs, OCR text, or browsing history. The only persistent detection record is the daily warning count.
 
 ## Turning protection off
 
@@ -29,10 +32,12 @@ Shutdown is serialized on the inference worker so the TensorFlow Lite interprete
 
 ## Known limits
 
-The model is aimed mainly at pornographic imagery and can still miss content or produce false positives. Video is sampled rather than analysed frame-by-frame. Secure app surfaces or apps that restrict screen capture may not be visible to MediaProjection. Selective blur or reliable modification of another app's UI is not implemented.
+Both models have limitations and can miss content or produce false positives. The YOLO model's published benchmark is not a guarantee of accuracy on phone screenshots, and its author has not published a complete class-by-class evaluation. The second classifier is an additional check, not a guarantee. Video is sampled rather than analysed frame-by-frame. Secure app surfaces or apps that restrict screen capture may not be visible to MediaProjection. Selective blur or reliable modification of another app's UI is not implemented.
+
+The detector is exported from the pinned EraX Anti-NSFW v1.1 YOLO11 Nano checkpoint during CI. The model card identifies the checkpoint as Apache-2.0 and lists the classes anus, make_love, nipple, penis, and vagina. The Android app runs the exported ONNX model through ONNX Runtime's CPU execution provider; no NPU/GPU availability is assumed. Device-specific speed, heat, battery use, and detection accuracy still need to be checked on the target phone.
 
 SafeBrowse does not use an Accessibility Service. Banking apps are not asked to grant or tolerate an Accessibility permission from SafeBrowse.
 
 ## Release process
 
-Pushing to main starts GitHub Actions. The workflow builds a debug APK and a permanently signed versioned release APK for Obtainium. The permanent signing key is restored from private GitHub Actions secrets and must be preserved for all future releases.
+Pushing to main starts GitHub Actions. The workflow verifies the pinned classifier, downloads and checksum-verifies the YOLO checkpoint, exports and smoke-tests its ONNX model, then builds a debug APK and a permanently signed versioned release APK for Obtainium. The permanent signing key is restored from private GitHub Actions secrets and must be preserved for all future releases.
