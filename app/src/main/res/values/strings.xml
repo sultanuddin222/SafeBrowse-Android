@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">SafeBrowse</string>
-    <string name="accessibility_service_description">SafeBrowse uses Android Home and optional Lock system actions. It does not read text or content from other apps.</string>
 </resources>
