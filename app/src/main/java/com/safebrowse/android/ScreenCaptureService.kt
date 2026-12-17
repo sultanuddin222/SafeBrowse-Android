@@ -22,12 +22,16 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
 
 class ScreenCaptureService : Service() {
 
     companion object {
         const val ACTION_START = "com.safebrowse.android.action.START_CAPTURE"
         const val ACTION_STOP = "com.safebrowse.android.action.STOP_CAPTURE"
+        const val ACTION_REFRESH_NOTIFICATION = "com.safebrowse.android.action.REFRESH_NOTIFICATION"
         const val EXTRA_RESULT_CODE = "capture_result_code"
         const val EXTRA_RESULT_DATA = "capture_result_data"
 
@@ -66,6 +70,43 @@ class ScreenCaptureService : Service() {
     private var consecutiveHighScores = 0
     private var alertLatched = false
 
+    private val notificationRefreshRunnable = object : Runnable {
+        override fun run() {
+            if (isStopping) return
+            if (!getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getBoolean(KEY_CAPTURE_ACTIVE, false)
+            ) return
+
+            val handler = workerHandler
+            if (handler == null) {
+                updateProtectionNotification()
+                mainHandler.postDelayed(this, 60_000L)
+                return
+            }
+
+            handler.post {
+                try {
+                    val database = TrackerDatabase.get(applicationContext)
+                    val snapshot = UsageCoverageCalculator(applicationContext, database)
+                        .calculate(LocalDate.now())
+                    if (snapshot != null) {
+                        database.saveCoverage(LocalDate.now(), snapshot.screenActiveMillis, snapshot.protectedMillis)
+                    }
+                } catch (_: Exception) {
+                    // Keep the last saved coverage value if usage statistics are unavailable.
+                }
+                mainHandler.post {
+                    if (!isStopping && getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                            .getBoolean(KEY_CAPTURE_ACTIVE, false)
+                    ) {
+                        updateProtectionNotification()
+                        mainHandler.postDelayed(this, 60_000L)
+                    }
+                }
+            }
+        }
+    }
+
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
             stopCaptureSession(stopProjection = false)
@@ -83,6 +124,7 @@ class ScreenCaptureService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> startCaptureSession(intent)
+            ACTION_REFRESH_NOTIFICATION -> updateProtectionNotification()
             ACTION_STOP -> {
                 if (projection == null && classifier == null) {
                     markProtectionOff("")
@@ -134,7 +176,10 @@ class ScreenCaptureService : Service() {
                 .putBoolean(KEY_MODEL_READY, false)
                 .putString(KEY_LAST_ERROR, "")
                 .apply()
+            TrackerDatabase.get(this).recordProtectionState(true)
             updateProtectionNotification()
+            mainHandler.removeCallbacks(notificationRefreshRunnable)
+            mainHandler.postDelayed(notificationRefreshRunnable, 60_000L)
 
             val metrics = resources.displayMetrics
             val width = metrics.widthPixels
@@ -222,6 +267,8 @@ class ScreenCaptureService : Service() {
     }
 
     private fun showDetectionAlert() {
+        TrackerDatabase.get(this).logWarning()
+        updateProtectionNotification()
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val mode = prefs.getString(KEY_ALERT_MODE, MODE_NOTIFICATION) ?: MODE_NOTIFICATION
         if (mode == MODE_POPUP && Settings.canDrawOverlays(this)) {
@@ -273,6 +320,7 @@ class ScreenCaptureService : Service() {
         val projectionToStop = projection
         projection = null
 
+        mainHandler.removeCallbacks(notificationRefreshRunnable)
         if (::warningOverlayController.isInitialized) warningOverlayController.dismiss()
 
         val worker = workerHandler
@@ -316,6 +364,7 @@ class ScreenCaptureService : Service() {
     }
 
     private fun markProtectionOff(error: String) {
+        TrackerDatabase.get(this).recordProtectionState(false)
         getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_CAPTURE_ACTIVE, false)
@@ -347,12 +396,41 @@ class ScreenCaptureService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val database = TrackerDatabase.get(this)
+        val today = LocalDate.now()
+        val warningCount = database.warningCount(today)
+        val coverage = database.getCoverage(today)
+        val coverageText = if (coverage != null && coverage.screenActiveMillis > 0L) {
+            "${coverage.percent}% protected"
+        } else {
+            "coverage not calculated"
+        }
+        val midnight = today.plusDays(1).atStartOfDay(ZoneId.systemDefault())
+            .toInstant().toEpochMilli()
+        val remaining = (midnight - System.currentTimeMillis()).coerceAtLeast(0L)
+        val hoursLeft = remaining / 3_600_000L
+        val minutesLeft = (remaining % 3_600_000L) / 60_000L
+        val countdown = "${hoursLeft}h ${minutesLeft}m to midnight"
+
+        val nawafilDay = if (LocalTime.now().isBefore(LocalTime.of(2, 0))) {
+            today.minusDays(1)
+        } else {
+            today
+        }
+        fun salatMark(key: String): String =
+            if (database.getCompletionTime(nawafilDay.toString(), key) != null) "✓" else "○"
+        val nawafilSummary =
+            "Hajat ${salatMark("hajat")}  •  Shukar ${salatMark("shukar")}  •  Tawbah ${salatMark("tawbah")}"
+        val notificationText = "${warningCount} warnings • ${coverageText} • ${countdown}"
+        val expandedText = "Protection is ON\n$notificationText\n$nawafilSummary"
+
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .setColor(NOTIFICATION_COLOR)
             .setColorized(true)
-            .setContentTitle("SafeBrowse")
-            .setContentText("Protection is ON")
+            .setContentTitle("SafeBrowse • Protection is ON")
+            .setContentText(notificationText)
+            .setStyle(Notification.BigTextStyle().bigText(expandedText))
             .setContentIntent(openIntent)
             .setOngoing(true)
             .setCategory(Notification.CATEGORY_SERVICE)

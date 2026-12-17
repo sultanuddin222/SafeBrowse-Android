@@ -16,11 +16,14 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.content.res.ColorStateList
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.RadioButton
@@ -28,6 +31,12 @@ import android.widget.RadioGroup
 import android.widget.SeekBar
 import android.widget.ScrollView
 import android.widget.TextView
+import java.time.Duration
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
 
@@ -41,6 +50,11 @@ class MainActivity : Activity() {
         private const val KEY_ALERT_MODE = "alert_mode"
         private const val KEY_DETECTION_THRESHOLD = "detection_threshold"
         private const val KEY_CUSTOM_WARNING_MESSAGE = "custom_warning_message"
+        private const val KEY_PRAYER_CITY = "prayer_city"
+        private const val KEY_PRAYER_COUNTRY = "prayer_country"
+        private const val KEY_PRAYER_DATE = "prayer_date"
+        private const val KEY_PRAYER_FAJR = "prayer_fajr"
+        private const val KEY_PRAYER_ISHA = "prayer_isha"
         private const val MODE_NOTIFICATION = "notification"
         private const val MODE_POPUP = "popup"
         private const val DEFAULT_THRESHOLD = 90
@@ -68,10 +82,34 @@ class MainActivity : Activity() {
     private var pulseAnimator: ObjectAnimator? = null
     private var isRequestingCapture = false
 
+    private lateinit var trackerDayText: TextView
+    private lateinit var dayEndText: TextView
+    private lateinit var prayerTimesText: TextView
+    private lateinit var prayerLocationStatus: TextView
+    private lateinit var cityEditText: EditText
+    private lateinit var countryEditText: EditText
+    private lateinit var usageAccessText: TextView
+    private lateinit var warningCountText: TextView
+    private lateinit var coverageText: TextView
+    private lateinit var historyContainer: LinearLayout
+    private lateinit var hajatCheckBox: CheckBox
+    private lateinit var shukarCheckBox: CheckBox
+    private lateinit var tawbahCheckBox: CheckBox
+
+    private val trackerExecutor = Executors.newSingleThreadExecutor()
+    private val prayerExecutor = Executors.newSingleThreadExecutor()
+    private var coverageRefreshInFlight = false
+    private var lastTrackerRefreshAt = 0L
+
     private val refreshRunnable = object : Runnable {
         override fun run() {
             if (!isFinishing && ::toggleButton.isInitialized) {
                 refreshProtectionUi()
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastTrackerRefreshAt >= 30_000L) {
+                    lastTrackerRefreshAt = now
+                    refreshTrackerUi()
+                }
                 mainHandler.postDelayed(this, POLL_INTERVAL_MS)
             }
         }
@@ -83,8 +121,17 @@ class MainActivity : Activity() {
         window.navigationBarColor = BACKGROUND
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
             View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        val protectionIsAlreadyActive = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_CAPTURE_ACTIVE, false)
+        if (protectionIsAlreadyActive) {
+            // Start measuring coverage from this upgrade onward if the previous version
+            // was already protecting the phone before the local tracker database existed.
+            TrackerDatabase.get(this).recordProtectionState(true)
+        }
         buildScreen()
         refreshProtectionUi()
+        loadPrayerTimesIfNeeded()
+        refreshTrackerUi()
     }
 
     override fun onResume() {
@@ -92,6 +139,8 @@ class MainActivity : Activity() {
         if (::toggleButton.isInitialized) {
             refreshProtectionUi()
             refreshSettingsUi()
+            loadPrayerTimesIfNeeded()
+            refreshTrackerUi()
             mainHandler.removeCallbacks(refreshRunnable)
             mainHandler.post(refreshRunnable)
         }
@@ -105,6 +154,8 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         pulseAnimator?.cancel()
         mainHandler.removeCallbacksAndMessages(null)
+        trackerExecutor.shutdownNow()
+        prayerExecutor.shutdownNow()
         super.onDestroy()
     }
 
@@ -292,8 +343,10 @@ class MainActivity : Activity() {
         }, matchWrap())
         page.addView(messageCard, cardParams())
 
+        buildTrackerCard(page)
+
         page.addView(label(
-            "Privacy: screen frames are processed on this device and discarded. SafeBrowse does not save screenshots, app names, URLs, or browsing history.",
+            "Privacy: screen frames are processed on this device and discarded. SafeBrowse does not save screenshots, app names, URLs, or browsing history. The daily tracker stores prayer check-offs, warning counts, and protection-coverage summaries locally on this phone. Prayer-time lookups send only the selected city and country to the prayer-time service.",
             12f, TEXT_MUTED
         ).apply { setPadding(dp(2), dp(14), dp(2), 0) }, matchWrap())
 
@@ -303,6 +356,421 @@ class MainActivity : Activity() {
         ))
         setContentView(root)
         refreshSettingsUi()
+    }
+
+
+    private fun buildTrackerCard(page: LinearLayout) {
+        page.addView(sectionTitle("Nawafil & Daily Progress"))
+        val trackerCard = card()
+
+        trackerDayText = label("Prayer day", 14f, TEXT_DARK).apply {
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, 0, 0, dp(5))
+        }
+        trackerCard.addView(trackerDayText, matchWrap())
+
+        dayEndText = label("Day ends at midnight", 13f, PURPLE).apply {
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, 0, 0, dp(12))
+        }
+        trackerCard.addView(dayEndText, matchWrap())
+
+        hajatCheckBox = createNawafilCheckBox("Salat ul Hajat  •  نمازِ حاجت", "hajat")
+        shukarCheckBox = createNawafilCheckBox("Salat ul Shukar  •  نمازِ شکر", "shukar")
+        tawbahCheckBox = createNawafilCheckBox("Salat ul Tawbah  •  نمازِ توبہ", "tawbah")
+
+        trackerCard.addView(hajatCheckBox, matchWrap())
+        trackerCard.addView(label("Available from Fajr until Isha.", 12f, TEXT_MUTED)
+            .apply { setPadding(dp(34), 0, 0, dp(5)) }, matchWrap())
+        trackerCard.addView(shukarCheckBox, matchWrap())
+        trackerCard.addView(label("Available after Isha until 2:00 AM.", 12f, TEXT_MUTED)
+            .apply { setPadding(dp(34), 0, 0, dp(5)) }, matchWrap())
+        trackerCard.addView(tawbahCheckBox, matchWrap())
+        trackerCard.addView(label("Available after Isha until 2:00 AM.", 12f, TEXT_MUTED)
+            .apply { setPadding(dp(34), 0, 0, dp(10)) }, matchWrap())
+
+        prayerTimesText = label("Fajr and Isha times have not been loaded yet.", 13f, TEXT_DARK)
+        trackerCard.addView(prayerTimesText, matchWrap())
+
+        val locationHeading = label("Prayer-time location", 13f, TEXT_DARK).apply {
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, dp(14), 0, dp(4))
+        }
+        trackerCard.addView(locationHeading, matchWrap())
+
+        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        countryEditText = EditText(this).apply {
+            textSize = 14f
+            setSingleLine(true)
+            hint = "Country"
+            setText(prefs.getString(KEY_PRAYER_COUNTRY, "Pakistan"))
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+        }
+        trackerCard.addView(countryEditText, matchWrap())
+
+        cityEditText = EditText(this).apply {
+            textSize = 14f
+            setSingleLine(true)
+            hint = "City"
+            setText(prefs.getString(KEY_PRAYER_CITY, "Karachi"))
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+        }
+        trackerCard.addView(cityEditText, matchWrap())
+
+        trackerCard.addView(makeTextButton("Save location & refresh prayer times") {
+            savePrayerLocationAndRefresh()
+        }, matchWrap())
+
+        prayerLocationStatus = label(
+            "Prayer times use the selected city. Local mosque timetables may differ slightly.",
+            11f, TEXT_MUTED
+        ).apply { setPadding(0, dp(4), 0, 0) }
+        trackerCard.addView(prayerLocationStatus, matchWrap())
+
+        val statsHeading = label("Today's protection progress", 13f, TEXT_DARK).apply {
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, dp(16), 0, dp(5))
+        }
+        trackerCard.addView(statsHeading, matchWrap())
+
+        warningCountText = label("Content warnings today: 0", 14f, TEXT_DARK)
+        trackerCard.addView(warningCountText, matchWrap())
+
+        coverageText = label("Protection coverage: Usage Access not set up.", 14f, TEXT_DARK)
+            .apply { setPadding(0, dp(5), 0, 0) }
+        trackerCard.addView(coverageText, matchWrap())
+
+        usageAccessText = label("", 12f, TEXT_MUTED).apply {
+            setPadding(0, dp(4), 0, 0)
+        }
+        trackerCard.addView(usageAccessText, matchWrap())
+        trackerCard.addView(makeTextButton("Allow Usage Access") {
+            openUsageAccessSettings()
+        }, matchWrap())
+
+        val historyHeading = label("Recent daily history", 13f, TEXT_DARK).apply {
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, dp(18), 0, dp(6))
+        }
+        trackerCard.addView(historyHeading, matchWrap())
+
+        historyContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        trackerCard.addView(historyContainer, matchWrap())
+
+        page.addView(trackerCard, cardParams())
+    }
+
+    private fun createNawafilCheckBox(title: String, key: String): CheckBox =
+        CheckBox(this).apply {
+            text = title
+            textSize = 15f
+            setTextColor(TEXT_DARK)
+            setPadding(0, dp(5), 0, dp(5))
+            buttonTintList = ColorStateList.valueOf(PURPLE)
+            setOnClickListener {
+                val day = activeNawafilDate()
+                if (!isNawafilAvailable(key, day)) {
+                    refreshTrackerUi()
+                    return@setOnClickListener
+                }
+                TrackerDatabase.get(this@MainActivity)
+                    .setCompleted(day.toString(), key, isChecked)
+                refreshTrackerUi()
+                requestProtectionNotificationRefresh()
+            }
+        }
+
+    private fun activeNawafilDate(): LocalDate {
+        val today = LocalDate.now()
+        return if (LocalTime.now().isBefore(LocalTime.of(2, 0))) today.minusDays(1) else today
+    }
+
+    private fun isNawafilAvailable(key: String, trackerDay: LocalDate): Boolean {
+        val today = LocalDate.now()
+        val now = LocalTime.now()
+        if (key == "hajat") {
+            if (trackerDay != today) return false
+            val times = getCachedPrayerTimes(today) ?: return false
+            return !now.isBefore(times.fajr) && now.isBefore(times.isha)
+        }
+        return if (trackerDay == today.minusDays(1) && now.isBefore(LocalTime.of(2, 0))) {
+            true
+        } else if (trackerDay == today) {
+            val times = getCachedPrayerTimes(today)
+            times != null && !now.isBefore(times.isha)
+        } else {
+            false
+        }
+    }
+
+    private fun loadPrayerTimesIfNeeded() {
+        if (!::prayerTimesText.isInitialized) return
+        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val city = prefs.getString(KEY_PRAYER_CITY, "Karachi").orEmpty()
+        val country = prefs.getString(KEY_PRAYER_COUNTRY, "Pakistan").orEmpty()
+        val date = LocalDate.now().toString()
+        val cachedDate = prefs.getString(KEY_PRAYER_DATE, "")
+        val cachedCity = prefs.getString(KEY_PRAYER_CITY, "")
+        val cachedCountry = prefs.getString(KEY_PRAYER_COUNTRY, "")
+        val times = getCachedPrayerTimes(LocalDate.now())
+
+        if (times != null && cachedDate == date && cachedCity == city && cachedCountry == country) {
+            renderPrayerTimes(times)
+            return
+        }
+        fetchPrayerTimes(city, country)
+    }
+
+    private fun savePrayerLocationAndRefresh() {
+        val city = cityEditText.text.toString().trim()
+        val country = countryEditText.text.toString().trim()
+        if (city.isBlank() || country.isBlank()) {
+            prayerLocationStatus.text = "Please enter both a city and a country."
+            return
+        }
+        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_PRAYER_CITY, city)
+            .putString(KEY_PRAYER_COUNTRY, country)
+            .apply()
+        fetchPrayerTimes(city, country)
+    }
+
+    private fun fetchPrayerTimes(city: String, country: String) {
+        if (city.isBlank() || country.isBlank()) return
+        prayerTimesText.text = "Loading today's Fajr and Isha times…"
+        prayerLocationStatus.text = "Retrieving prayer times for $city, $country."
+        prayerExecutor.execute {
+            try {
+                val date = LocalDate.now()
+                val times = PrayerTimesRepository.fetch(city, country, date)
+                getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_PRAYER_DATE, date.toString())
+                    .putString(KEY_PRAYER_CITY, city)
+                    .putString(KEY_PRAYER_COUNTRY, country)
+                    .putString(KEY_PRAYER_FAJR, times.fajr.toString())
+                    .putString(KEY_PRAYER_ISHA, times.isha.toString())
+                    .apply()
+                mainHandler.post {
+                    if (isFinishing || !::prayerTimesText.isInitialized) return@post
+                    renderPrayerTimes(times)
+                    prayerLocationStatus.text =
+                        "Times loaded for $city, $country. Check against your local mosque timetable."
+                    refreshTrackerUi()
+                }
+            } catch (e: Exception) {
+                mainHandler.post {
+                    if (isFinishing || !::prayerTimesText.isInitialized) return@post
+                    val cached = getCachedPrayerTimes(LocalDate.now())
+                    if (cached != null) renderPrayerTimes(cached)
+                    prayerLocationStatus.text =
+                        "Could not update prayer times. " +
+                            (e.message ?: "Check your internet connection.") +
+                            if (cached != null) " Showing today's saved times." else ""
+                    refreshTrackerUi()
+                }
+            }
+        }
+    }
+
+    private fun getCachedPrayerTimes(date: LocalDate): PrayerTimes? {
+        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (prefs.getString(KEY_PRAYER_DATE, "") != date.toString()) return null
+        return try {
+            val fajr = prefs.getString(KEY_PRAYER_FAJR, null) ?: return null
+            val isha = prefs.getString(KEY_PRAYER_ISHA, null) ?: return null
+            PrayerTimes(LocalTime.parse(fajr), LocalTime.parse(isha))
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun renderPrayerTimes(times: PrayerTimes) {
+        val formatter = DateTimeFormatter.ofPattern("h:mm a")
+        prayerTimesText.text =
+            "Today's times  •  Fajr: ${times.fajr.format(formatter)}  •  Isha: ${times.isha.format(formatter)}"
+    }
+
+    private fun refreshTrackerUi() {
+        if (!::trackerDayText.isInitialized) return
+
+        val nowDate = LocalDate.now()
+        val nowTime = LocalTime.now()
+        val trackerDay = activeNawafilDate()
+        val database = TrackerDatabase.get(this)
+        val dateLabel = trackerDay.format(DateTimeFormatter.ofPattern("EEE, dd MMM yyyy"))
+
+        trackerDayText.text = if (trackerDay == nowDate) {
+            "Nawafil tracker • $dateLabel"
+        } else {
+            "Nawafil tracker • $dateLabel (late-night window)"
+        }
+
+        val midnight = nowDate.plusDays(1).atStartOfDay(ZoneId.systemDefault())
+            .toInstant().toEpochMilli()
+        val remaining = (midnight - System.currentTimeMillis()).coerceAtLeast(0L)
+        val hours = remaining / 3_600_000L
+        val minutes = (remaining % 3_600_000L) / 60_000L
+        dayEndText.text = "Keep your eyes protected • $hours h $minutes m until midnight"
+
+        val times = getCachedPrayerTimes(nowDate)
+        if (times == null) {
+            prayerTimesText.text = "Fajr and Isha timings are loading. Check your city and country below."
+        } else {
+            renderPrayerTimes(times)
+        }
+
+        val dayKey = trackerDay.toString()
+        val hajatDone = database.getCompletionTime(dayKey, "hajat") != null
+        val shukarDone = database.getCompletionTime(dayKey, "shukar") != null
+        val tawbahDone = database.getCompletionTime(dayKey, "tawbah") != null
+
+        val hajatAvailable = isNawafilAvailable("hajat", trackerDay)
+        val shukarAvailable = isNawafilAvailable("shukar", trackerDay)
+        val tawbahAvailable = isNawafilAvailable("tawbah", trackerDay)
+
+        bindNawafilCheckBox(hajatCheckBox, hajatDone, hajatAvailable,
+            trackerDay.isBefore(nowDate) ||
+                (trackerDay == nowDate && times != null && !nowTime.isBefore(times.isha)))
+        bindNawafilCheckBox(shukarCheckBox, shukarDone, shukarAvailable,
+            trackerDay == nowDate.minusDays(1) && !nowTime.isBefore(LocalTime.of(2, 0)))
+        bindNawafilCheckBox(tawbahCheckBox, tawbahDone, tawbahAvailable,
+            trackerDay == nowDate.minusDays(1) && !nowTime.isBefore(LocalTime.of(2, 0)))
+
+        warningCountText.text = "Content warnings today: ${database.warningCount(nowDate)}"
+
+        val calculator = UsageCoverageCalculator(this, database)
+        if (calculator.hasUsageAccess()) {
+            usageAccessText.text = "Usage Access is enabled. Coverage uses unlocked, screen-interactive time."
+            val saved = database.getCoverage(nowDate)
+            coverageText.text = if (saved != null && saved.screenActiveMillis > 0L) {
+                "Protection coverage today: ${saved.percent}%"
+            } else {
+                "Protection coverage today: calculating…"
+            }
+            refreshCoverageSnapshot(nowDate)
+        } else {
+            coverageText.text = "Protection coverage: not available yet."
+            usageAccessText.text =
+                "Allow Usage Access to compare protected time with actual screen-active, unlocked time. SafeBrowse does not read app names or browsing history for this calculation."
+        }
+
+        refreshHistoryList(database, nowDate)
+    }
+
+    private fun bindNawafilCheckBox(
+        box: CheckBox,
+        completed: Boolean,
+        available: Boolean,
+        windowClosed: Boolean
+    ) {
+        if (box.isChecked != completed) box.isChecked = completed
+        box.isEnabled = available
+        val color = when {
+            completed -> GREEN
+            windowClosed -> 0xFFB3261E.toInt()
+            available -> TEXT_DARK
+            else -> TEXT_MUTED
+        }
+        box.setTextColor(color)
+        box.buttonTintList = ColorStateList.valueOf(
+            if (completed) GREEN else if (windowClosed) 0xFFB3261E.toInt() else PURPLE
+        )
+    }
+
+    private fun refreshCoverageSnapshot(day: LocalDate) {
+        if (coverageRefreshInFlight) return
+        coverageRefreshInFlight = true
+        trackerExecutor.execute {
+            val database = TrackerDatabase.get(this)
+            val result = try {
+                UsageCoverageCalculator(this, database).calculate(day)
+            } catch (_: Exception) {
+                null
+            }
+            if (result != null) {
+                database.saveCoverage(day, result.screenActiveMillis, result.protectedMillis)
+            }
+            mainHandler.post {
+                coverageRefreshInFlight = false
+                if (isFinishing || !::coverageText.isInitialized) return@post
+                coverageText.text = when {
+                    result == null -> "Protection coverage is unavailable. Reopen the tracker after allowing Usage Access."
+                    result.screenActiveMillis <= 0L -> "Protection coverage today: waiting for screen-use activity."
+                    else -> "Protection coverage today: ${result.percent}%"
+                }
+                refreshHistoryList(database, LocalDate.now())
+                requestProtectionNotificationRefresh()
+            }
+        }
+    }
+
+    private fun refreshHistoryList(database: TrackerDatabase, today: LocalDate) {
+        if (!::historyContainer.isInitialized) return
+        historyContainer.removeAllViews()
+        val formatter = DateTimeFormatter.ofPattern("EEE, dd MMM")
+        for (offset in 6 downTo 0) {
+            val day = today.minusDays(offset.toLong())
+            val completed = database.getCompletionCount(day.toString())
+            val warnings = database.warningCount(day)
+            val coverage = database.getCoverage(day)
+            val dayStillOpen = day == today ||
+                (day == today.minusDays(1) && LocalTime.now().isBefore(LocalTime.of(2, 0)))
+            val rowColor = when {
+                completed > 0 -> 0xFFE5F4EB.toInt()
+                dayStillOpen -> 0xFFF0EEF5.toInt()
+                else -> 0xFFFCE9E8.toInt()
+            }
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                background = GradientDrawable().apply {
+                    setColor(rowColor)
+                    cornerRadius = dp(10).toFloat()
+                }
+            }
+            val status = when {
+                completed > 0 -> "GREEN • $completed/3 Nawafil"
+                dayStillOpen -> "PENDING • $completed/3 Nawafil"
+                else -> "RED • No Nawafil recorded"
+            }
+            val title = label("${day.format(formatter)}   $status", 13f, TEXT_DARK).apply {
+                typeface = Typeface.DEFAULT_BOLD
+            }
+            row.addView(title, matchWrap())
+            val details = label(
+                "Warnings: $warnings  •  Protection: ${coverage?.let { if (it.screenActiveMillis > 0L) "${it.percent}%" else "—" } ?: "—"}",
+                11f, TEXT_MUTED
+            ).apply { setPadding(0, dp(3), 0, 0) }
+            row.addView(details, matchWrap())
+            historyContainer.addView(row, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(5) })
+        }
+    }
+
+    private fun openUsageAccessSettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+        } catch (_: Exception) {
+            usageAccessText.text = "Open Android Settings and enable Usage Access for SafeBrowse."
+        }
+    }
+
+    private fun requestProtectionNotificationRefresh() {
+        if (!getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_CAPTURE_ACTIVE, false)
+        ) return
+        try {
+            startService(Intent(this, ScreenCaptureService::class.java).apply {
+                action = ScreenCaptureService.ACTION_REFRESH_NOTIFICATION
+            })
+        } catch (_: Exception) {
+            // The app dashboard still refreshes even if Android defers the notification update.
+        }
     }
 
     private fun onProtectionButtonPressed() {
