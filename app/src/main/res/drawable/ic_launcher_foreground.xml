@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="432"
+    android:viewportHeight="432">
+
+    <!-- Two expressive eyes -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M34,216 C76,155 151,144 211,216 C151,288 76,277 34,216 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M221,216 C281,144 356,155 398,216 C356,277 281,288 221,216 Z" />
+
+    <!-- Pupils -->
+    <path
+        android:fillColor="#21094F"
+        android:pathData="M130,177 A39,39 0,1 0,130 255 A39,39 0,1 0,130 177 Z" />
+    <path
+        android:fillColor="#21094F"
+        android:pathData="M302,177 A39,39 0,1 0,302 255 A39,39 0,1 0,302 177 Z" />
+
+    <!-- Eye glints -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M143,190 A10,10 0,1 0,143 210 A10,10 0,1 0,143 190 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M315,190 A10,10 0,1 0,315 210 A10,10 0,1 0,315 190 Z" />
+
+    <!-- Subtle protective cross shadow -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#21094F"
+        android:strokeWidth="39"
+        android:strokeLineCap="round"
+        android:pathData="M92,145 L340,287 M340,145 L92,287" />
+
+    <!-- Coral-red crossed-out mark -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FFFF4F68"
+        android:strokeWidth="26"
+        android:strokeLineCap="round"
+        android:pathData="M92,145 L340,287 M340,145 L92,287" />
+</vector>
