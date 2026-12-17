@@ -203,30 +203,47 @@ class ScreenCaptureService : Service() {
 
             workerHandler?.post {
                 if (isStopping) return@post
-                var loadedClassifier: NsfwClassifier? = null
-                var loadedDetector: NsfwDetector? = null
+
+                // The original TensorFlow Lite screen classifier is required.
+                // YOLO is optional: its load failure must not disable the
+                // classifier that users had working in v0.7.x.
                 try {
-                    loadedClassifier = NsfwClassifier(applicationContext)
-                    loadedDetector = NsfwDetector(applicationContext)
+                    val loadedClassifier = NsfwClassifier(applicationContext)
+                    if (isStopping) {
+                        loadedClassifier.close()
+                        return@post
+                    }
+                    classifier = loadedClassifier
+                } catch (e: Exception) {
+                    recordError("The screen image classifier could not be loaded: " +
+                        (e.message ?: e.javaClass.simpleName))
+                    return@post
+                } catch (e: UnsatisfiedLinkError) {
+                    recordError("The TensorFlow Lite runtime is unavailable.")
+                    return@post
+                }
+
+                var detectorWarning = ""
+                try {
+                    val loadedDetector = NsfwDetector(applicationContext)
                     if (isStopping) {
                         loadedDetector.close()
-                        loadedClassifier.close()
-                    } else {
-                        classifier = loadedClassifier
-                        detector = loadedDetector
-                        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                            .edit().putBoolean(KEY_MODEL_READY, true).putString(KEY_LAST_ERROR, "").apply()
-                        updateProtectionNotification()
+                        return@post
                     }
+                    detector = loadedDetector
                 } catch (e: Exception) {
-                    try { loadedDetector?.close() } catch (_: Exception) {}
-                    try { loadedClassifier?.close() } catch (_: Exception) {}
-                    recordError("On-device AI models could not be loaded: " +
-                        (e.message ?: e.javaClass.simpleName))
+                    detectorWarning = "Localized detector unavailable; using the screen classifier."
                 } catch (e: UnsatisfiedLinkError) {
-                    try { loadedDetector?.close() } catch (_: Exception) {}
-                    try { loadedClassifier?.close() } catch (_: Exception) {}
-                    recordError("The on-device AI runtime is unavailable.")
+                    detectorWarning = "Localized detector runtime unavailable; using the screen classifier."
+                }
+
+                if (!isStopping) {
+                    getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        .edit()
+                        .putBoolean(KEY_MODEL_READY, true)
+                        .putString(KEY_LAST_ERROR, detectorWarning)
+                        .apply()
+                    updateProtectionNotification()
                 }
             }
 
@@ -259,7 +276,7 @@ class ScreenCaptureService : Service() {
             if (isStopping) return
 
             val activeClassifier = classifier ?: return
-            val activeDetector = detector ?: return
+            val activeDetector = detector
             val now = SystemClock.elapsedRealtime()
 
             if (now - lastChangeCheckAt >= CHANGE_CHECK_INTERVAL_MS) {
@@ -292,7 +309,7 @@ class ScreenCaptureService : Service() {
 
             // Use YOLO as a supplemental path only when the original screen
             // classifier does not already see a match.
-            val detections = if (screenClassifierMatch) {
+            val detections = if (screenClassifierMatch || activeDetector == null) {
                 emptyList()
             } else {
                 activeDetector.detect(frameBitmap)
