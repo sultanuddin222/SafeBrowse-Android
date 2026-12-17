@@ -67,6 +67,49 @@ internal class NsfwClassifier(context: Context) : Closeable {
         }
     }
 
+    /**
+     * Original full-screen fallback retained from v0.7.1.
+     *
+     * It classifies the same eight overlapping screen regions that users had
+     * tested before the YOLO cascade was added. This is the primary detection
+     * path; YOLO is an additional localized check when this pass is negative.
+     */
+    fun classifyScreen(frame: Bitmap): Float {
+        val width = frame.width
+        val height = frame.height
+        if (width <= 0 || height <= 0) return 0f
+
+        val columns = if (width >= height) 4 else 2
+        val rows = if (width >= height) 2 else 4
+
+        val baseTileWidth = (width.toFloat() / columns).toInt().coerceAtLeast(1)
+        val baseTileHeight = (height.toFloat() / rows).toInt().coerceAtLeast(1)
+        val tileWidth = (baseTileWidth * 1.15f).toInt().coerceAtMost(width)
+        val tileHeight = (baseTileHeight * 1.15f).toInt().coerceAtMost(height)
+
+        var highestScore = 0f
+        for (row in 0 until rows) {
+            for (column in 0 until columns) {
+                val left = (column * baseTileWidth).coerceAtMost(width - 1)
+                val top = (row * baseTileHeight).coerceAtMost(height - 1)
+                val cropWidth = tileWidth.coerceAtMost(width - left)
+                val cropHeight = tileHeight.coerceAtMost(height - top)
+
+                val region = Bitmap.createBitmap(frame, left, top, cropWidth, cropHeight)
+                val resized = Bitmap.createScaledBitmap(region, RESIZE_SIZE, RESIZE_SIZE, true)
+                if (resized !== region) region.recycle()
+
+                try {
+                    val score = classifyBitmap(resized)
+                    if (score > highestScore) highestScore = score
+                } finally {
+                    resized.recycle()
+                }
+            }
+        }
+        return highestScore
+    }
+
     fun classifyCandidates(
         frame: Bitmap,
         detections: List<NsfwDetection>

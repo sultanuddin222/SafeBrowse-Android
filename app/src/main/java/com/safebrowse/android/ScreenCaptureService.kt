@@ -278,36 +278,53 @@ class ScreenCaptureService : Service() {
             lastSampleAt = now
 
             frameBitmap = CapturedFrame.toBitmap(image)
-            val candidates = activeDetector.detect(frameBitmap)
-            val assessment = if (candidates.isNotEmpty()) {
-                activeClassifier.classifyCandidates(frameBitmap, candidates)
-            } else {
-                null
-            }
-
-            if (isStopping) return
 
             val thresholdPercent = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .getInt(KEY_DETECTION_THRESHOLD, DEFAULT_THRESHOLD)
                 .coerceIn(50, 99)
             val threshold = thresholdPercent / 100f
 
-            val classifierScore = assessment?.classifierScore ?: 0f
-            val detectorConfidence = assessment?.detectorConfidence ?: 0f
-            val matched = classifierScore >= threshold && detectorConfidence >= 0.20f
+            // Run the previously tested eight-region classifier first. A match
+            // from this path is enough on its own; it is not gated by YOLO.
+            val screenClassifierScore = activeClassifier.classifyScreen(frameBitmap)
+            if (isStopping) return
+            val screenClassifierMatch = screenClassifierScore >= threshold
+
+            // Use YOLO as a supplemental path only when the original screen
+            // classifier does not already see a match.
+            val detections = if (screenClassifierMatch) {
+                emptyList()
+            } else {
+                activeDetector.detect(frameBitmap)
+            }
+            val localizedAssessment = if (detections.isNotEmpty()) {
+                activeClassifier.classifyCandidates(frameBitmap, detections)
+            } else {
+                null
+            }
+
+            if (isStopping) return
+
+            val localizedMatch = localizedAssessment?.let {
+                it.classifierScore >= threshold && it.detectorConfidence >= 0.20f
+            } ?: false
+            val matched = screenClassifierMatch || localizedMatch
 
             recentFrameMatches.addLast(matched)
             while (recentFrameMatches.size > CONFIRMATION_WINDOW_FRAMES) {
                 recentFrameMatches.removeFirst()
             }
 
-            val strongSingleFrameMatch = matched &&
-                classifierScore >= maxOf(threshold, SINGLE_FRAME_SCORE) &&
-                detectorConfidence >= SINGLE_FRAME_DETECTOR_CONFIDENCE
+            val strongScreenMatch = screenClassifierMatch &&
+                screenClassifierScore >= maxOf(threshold, SINGLE_FRAME_SCORE)
+            val strongLocalizedMatch = localizedMatch &&
+                (localizedAssessment?.classifierScore ?: 0f) >= maxOf(threshold, SINGLE_FRAME_SCORE) &&
+                (localizedAssessment?.detectorConfidence ?: 0f) >= SINGLE_FRAME_DETECTOR_CONFIDENCE
             val matchingFrames = recentFrameMatches.count { it }
 
             if (!alertLatched &&
-                (strongSingleFrameMatch || matchingFrames >= CONFIRMATION_REQUIRED_FRAMES)
+                (strongScreenMatch || strongLocalizedMatch ||
+                    matchingFrames >= CONFIRMATION_REQUIRED_FRAMES)
             ) {
                 alertLatched = true
                 recentFrameMatches.clear()

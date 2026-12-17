@@ -17,8 +17,8 @@ The popup requires the user to grant Android's Display over other apps permissio
 
 The app captures the screen only after the user grants Android MediaProjection consent. Detection now uses a two-stage on-device cascade:
 
-1. An EraX YOLO11 Nano object detector scans overlapping square regions of the captured display and returns localized candidate boxes for five explicit-content classes.
-2. The existing TensorFlow Lite image classifier checks only the candidate crops before SafeBrowse considers a warning.
+1. The original TensorFlow Lite classifier first checks eight overlapping regions of the full screen. This is retained as the primary path because it was the better-performing approach in earlier device testing.
+2. When that pass does not cross the selected threshold, an EraX YOLO11 Nano object detector scans overlapping square regions and returns localized candidate boxes for five explicit-content classes. The classifier then checks those crops as a supplemental path.
 
 The sensitivity setting (50%–99%, default 90%) applies to the second-stage classifier score. Usually, matching results in two of the latest three sampled frames are required. A very strong match from both models can trigger immediately. A small in-memory screen-change signature selects a faster sampling interval (about 0.85 seconds) while content is changing and a slower interval (about 2.2 seconds) when it is stable.
 
