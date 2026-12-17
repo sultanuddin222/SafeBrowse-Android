@@ -401,9 +401,9 @@ class ScreenCaptureService : Service() {
         val warningCount = database.warningCount(today)
         val coverage = database.getCoverage(today)
         val coverageText = if (coverage != null && coverage.screenActiveMillis > 0L) {
-            "${coverage.percent}% protected"
+            "SafeBrowse ON during use: ${formatDuration(coverage.protectedMillis)} (${coverage.percent}% of phone use)"
         } else {
-            "coverage not calculated"
+            "SafeBrowse ON time not calculated"
         }
         val midnight = today.plusDays(1).atStartOfDay(ZoneId.systemDefault())
             .toInstant().toEpochMilli()
@@ -442,6 +442,13 @@ class ScreenCaptureService : Service() {
                 ).build()
             )
             .build()
+    }
+
+    private fun formatDuration(milliseconds: Long): String {
+        val totalMinutes = milliseconds.coerceAtLeast(0L) / 60_000L
+        val hours = totalMinutes / 60L
+        val minutes = totalMinutes % 60L
+        return if (hours > 0L) "${hours}h ${minutes}m" else "${minutes}m"
     }
 
     private fun updateProtectionNotification() {

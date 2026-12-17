@@ -427,7 +427,7 @@ class MainActivity : Activity() {
         ).apply { setPadding(0, dp(4), 0, 0) }
         trackerCard.addView(prayerLocationStatus, matchWrap())
 
-        val statsHeading = label("Today's protection progress", 13f, TEXT_DARK).apply {
+        val statsHeading = label("Today's SafeBrowse activity", 13f, TEXT_DARK).apply {
             typeface = Typeface.DEFAULT_BOLD
             setPadding(0, dp(16), 0, dp(5))
         }
@@ -436,8 +436,10 @@ class MainActivity : Activity() {
         warningCountText = label("Content warnings today: 0", 14f, TEXT_DARK)
         trackerCard.addView(warningCountText, matchWrap())
 
-        coverageText = label("Protection coverage: Usage Access not set up.", 14f, TEXT_DARK)
-            .apply { setPadding(0, dp(5), 0, 0) }
+        coverageText = label(
+            "SafeBrowse ON during phone use: not calculated.\nSafeBrowse ON percentage: not calculated.",
+            14f, TEXT_DARK
+        ).apply { setPadding(0, dp(5), 0, 0) }
         trackerCard.addView(coverageText, matchWrap())
 
         usageAccessText = label("", 12f, TEXT_MUTED).apply {
@@ -644,18 +646,19 @@ class MainActivity : Activity() {
 
         val calculator = UsageCoverageCalculator(this, database)
         if (calculator.hasUsageAccess()) {
-            usageAccessText.text = "Usage Access is enabled. Coverage uses unlocked, screen-interactive time."
+            usageAccessText.text = "Duration counts only while your screen is on and unlocked. The percentage compares this time with your total active phone-use time."
             val saved = database.getCoverage(nowDate)
             coverageText.text = if (saved != null && saved.screenActiveMillis > 0L) {
-                "Protection coverage today: ${saved.percent}%"
+                safeBrowseUsageSummary(saved)
             } else {
-                "Protection coverage today: calculating…"
+                "SafeBrowse ON during phone use: calculating…\nSafeBrowse ON percentage: calculating…"
             }
             refreshCoverageSnapshot(nowDate)
         } else {
-            coverageText.text = "Protection coverage: not available yet."
+            coverageText.text =
+                "SafeBrowse ON during phone use: unavailable.\nSafeBrowse ON percentage: unavailable."
             usageAccessText.text =
-                "Allow Usage Access to compare protected time with actual screen-active, unlocked time. SafeBrowse does not read app names or browsing history for this calculation."
+                "Allow Usage Access to calculate SafeBrowse ON time while your screen is on and unlocked. The percentage is based on your total active phone-use time. App names and browsing history are not read for this calculation."
         }
 
         refreshHistoryList(database, nowDate)
@@ -698,9 +701,11 @@ class MainActivity : Activity() {
                 coverageRefreshInFlight = false
                 if (isFinishing || !::coverageText.isInitialized) return@post
                 coverageText.text = when {
-                    result == null -> "Protection coverage is unavailable. Reopen the tracker after allowing Usage Access."
-                    result.screenActiveMillis <= 0L -> "Protection coverage today: waiting for screen-use activity."
-                    else -> "Protection coverage today: ${result.percent}%"
+                    result == null ->
+                        "SafeBrowse ON during phone use: unavailable.\nSafeBrowse ON percentage: unavailable."
+                    result.screenActiveMillis <= 0L ->
+                        "SafeBrowse ON during phone use: waiting for phone use.\nSafeBrowse ON percentage: —"
+                    else -> safeBrowseUsageSummary(result)
                 }
                 refreshHistoryList(database, LocalDate.now())
                 requestProtectionNotificationRefresh()
@@ -742,7 +747,7 @@ class MainActivity : Activity() {
             }
             row.addView(title, matchWrap())
             val details = label(
-                "Warnings: $warnings  •  Protection: ${coverage?.let { if (it.screenActiveMillis > 0L) "${it.percent}%" else "—" } ?: "—"}",
+                "Warnings: $warnings  •  SafeBrowse ON during use: ${coverage?.let { if (it.screenActiveMillis > 0L) "${formatDuration(it.protectedMillis)} (${it.percent}%)" else "—" } ?: "—"}",
                 11f, TEXT_MUTED
             ).apply { setPadding(0, dp(3), 0, 0) }
             row.addView(details, matchWrap())
@@ -750,6 +755,17 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(5) })
         }
+    }
+
+    private fun safeBrowseUsageSummary(snapshot: CoverageSnapshot): String =
+        "SafeBrowse ON during phone use: ${formatDuration(snapshot.protectedMillis)}\n" +
+            "SafeBrowse ON percentage: ${snapshot.percent}%"
+
+    private fun formatDuration(milliseconds: Long): String {
+        val totalMinutes = milliseconds.coerceAtLeast(0L) / 60_000L
+        val hours = totalMinutes / 60L
+        val minutes = totalMinutes % 60L
+        return if (hours > 0L) "${hours}h ${minutes}m" else "${minutes}m"
     }
 
     private fun openUsageAccessSettings() {
