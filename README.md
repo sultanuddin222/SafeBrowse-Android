@@ -34,6 +34,8 @@ Shutdown is serialized on the inference worker so the TensorFlow Lite interprete
 
 Both models have limitations and can miss content or produce false positives. The YOLO model's published benchmark is not a guarantee of accuracy on phone screenshots, and its author has not published a complete class-by-class evaluation. The second classifier is an additional check, not a guarantee. Video is sampled rather than analysed frame-by-frame. Secure app surfaces or apps that restrict screen capture may not be visible to MediaProjection. Selective blur or reliable modification of another app's UI is not implemented.
 
+The standalone APK currently packages the arm64-v8a ABI only so it does not bundle unused x86 and 32-bit native inference libraries. This targets the Nubia A56's 64-bit-capable Unisoc T7200 platform. The Android ABI actually supported by the phone can be checked with: adb shell getprop ro.product.cpu.abilist.
+
 The detector is exported from the pinned EraX Anti-NSFW v1.1 YOLO11 Nano checkpoint during CI. The model card identifies the checkpoint as Apache-2.0 and lists the classes anus, make_love, nipple, penis, and vagina. The Android app runs the exported ONNX model through ONNX Runtime's CPU execution provider; no NPU/GPU availability is assumed. Device-specific speed, heat, battery use, and detection accuracy still need to be checked on the target phone.
 
 SafeBrowse does not use an Accessibility Service. Banking apps are not asked to grant or tolerate an Accessibility permission from SafeBrowse.

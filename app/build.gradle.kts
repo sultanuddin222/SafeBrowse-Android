@@ -11,8 +11,13 @@ android {
         applicationId = "com.safebrowse.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "0.8.0"
+        // SafeBrowse currently targets the 64-bit ARM phone build.
+        // This avoids bundling unused architecture copies of the AI runtimes.
+        ndk {
+            abiFilters += setOf("arm64-v8a")
+        }
+        versionCode = 14
+        versionName = "0.8.1"
     }
 
     signingConfigs {
