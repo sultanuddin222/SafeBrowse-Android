@@ -40,6 +40,8 @@ class ScreenCaptureService : Service() {
         private const val KEY_LAST_ERROR = "last_error"
         private const val KEY_ALERT_MODE = "alert_mode"
         private const val KEY_CUSTOM_WARNING_MESSAGE = "custom_warning_message"
+        private const val KEY_DETECTION_THRESHOLD = "detection_threshold"
+        private const val DEFAULT_THRESHOLD = 90
         private const val MODE_POPUP = "popup"
         private const val ACTIVE_SAMPLE_INTERVAL_MS = 850L
         private const val STATIC_SAMPLE_INTERVAL_MS = 2200L
@@ -83,7 +85,11 @@ class ScreenCaptureService : Service() {
                 .setOnlyAlertOnce(true)
                 .setCategory(Notification.CATEGORY_STATUS)
                 .build()
-            manager.notify(NOTIFICATION_ID, notification)
+            try {
+                manager.notify(NOTIFICATION_ID, notification)
+            } catch (_: SecurityException) {
+                // The user may have disabled notifications for SafeBrowse.
+            }
         }
     }
 
@@ -474,7 +480,7 @@ class ScreenCaptureService : Service() {
                     "SafeBrowse protection",
                     NotificationManager.IMPORTANCE_LOW
                 ).apply {
-                    description = "Shows whether SafeBrowse protection is on."
+                    description = "Shows whether SafeBrowse protection is on or off."
                     setShowBadge(false)
                 }
             )
