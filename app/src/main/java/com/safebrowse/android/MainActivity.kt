@@ -98,6 +98,9 @@ class MainActivity : Activity() {
     private lateinit var trackerDayText: TextView
     private lateinit var dayEndText: TextView
     private lateinit var prayerTimesText: TextView
+    private lateinit var hajatTimingText: TextView
+    private lateinit var nightChoiceTimingText: TextView
+    private lateinit var tahajjudTimingText: TextView
     private lateinit var prayerLocationStatus: TextView
     private lateinit var cityEditText: EditText
     private lateinit var countryEditText: EditText
@@ -376,10 +379,9 @@ class MainActivity : Activity() {
             setPadding(0, dp(20), 0, dp(3))
         }
         trackerCard.addView(hajatHeading, matchWrap())
-        trackerCard.addView(label(
-            "Available after Fajr and before Isha.",
-            12f, TEXT_MUTED
-        ).apply { setPadding(0, 0, 0, dp(3)) }, matchWrap())
+        hajatTimingText = label("Available after Fajr and before Isha.", 12f, TEXT_MUTED)
+            .apply { setPadding(0, 0, 0, dp(3)) }
+        trackerCard.addView(hajatTimingText, matchWrap())
 
         hajatCheckBox = CheckBox(this).apply {
             text = "I completed Salat ul Hajat  •  نمازِ حاجت"
@@ -406,10 +408,11 @@ class MainActivity : Activity() {
             setPadding(0, dp(18), 0, dp(3))
         }
         trackerCard.addView(nightHeading, matchWrap())
-        trackerCard.addView(label(
+        nightChoiceTimingText = label(
             "Available after Isha until 12:00 AM (midnight). Only one of these can be counted each day.",
             12f, TEXT_MUTED
-        ).apply { setPadding(0, 0, 0, dp(7)) }, matchWrap())
+        ).apply { setPadding(0, 0, 0, dp(7)) }
+        trackerCard.addView(nightChoiceTimingText, matchWrap())
 
         nightChoiceSpinner = Spinner(this).apply {
             adapter = ArrayAdapter(
@@ -464,10 +467,11 @@ class MainActivity : Activity() {
             setPadding(0, dp(18), 0, dp(3))
         }
         trackerCard.addView(tahajjudHeading, matchWrap())
-        trackerCard.addView(label(
+        tahajjudTimingText = label(
             "Available after Isha until the start of Fajr.",
             12f, TEXT_MUTED
-        ).apply { setPadding(0, 0, 0, dp(3)) }, matchWrap())
+        ).apply { setPadding(0, 0, 0, dp(3)) }
+        trackerCard.addView(tahajjudTimingText, matchWrap())
 
         tahajjudCheckBox = CheckBox(this).apply {
             text = "I prayed Tahajjud  •  تہجد"
@@ -890,6 +894,21 @@ class MainActivity : Activity() {
             val formatter = DateTimeFormatter.ofPattern("h:mm a")
             prayerTimesText.text =
                 "Today's prayer times  •  Fajr: ${times.fajr.format(formatter)}  •  Isha: ${times.isha.format(formatter)}"
+        }
+
+        val formatter = DateTimeFormatter.ofPattern("h:mm a")
+        if (times != null) {
+            val fajrLabel = times.fajr.format(formatter)
+            val ishaLabel = times.isha.format(formatter)
+            hajatTimingText.text = "Available after Fajr ($fajrLabel) until Isha ($ishaLabel)."
+            nightChoiceTimingText.text =
+                "Available after Isha ($ishaLabel) until 12:00 AM (midnight). Choose only one."
+            tahajjudTimingText.text =
+                "Available after Isha ($ishaLabel) until Fajr ($fajrLabel) the next morning."
+        } else {
+            hajatTimingText.text = "Available after Fajr and before Isha. Prayer timings are loading."
+            nightChoiceTimingText.text = "Available after Isha until 12:00 AM (midnight). Choose only one."
+            tahajjudTimingText.text = "Available after Isha until the start of Fajr."
         }
 
         refreshHajatControl(database, trackerDay)
