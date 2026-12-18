@@ -579,10 +579,6 @@ class MainActivity : Activity() {
         }
         modeGroup.addView(notificationOption)
         modeGroup.addView(popupOption)
-        alertCard.addView(label(
-            "The notification tray shows only Protection ON/OFF and prayer reminders. Content-detection warnings are not posted there; the popup option still shows an on-screen warning.",
-            12f, TEXT_MUTED
-        ).apply { setPadding(dp(2), dp(4), dp(2), dp(10)) }, matchWrap())
         modeGroup.setOnCheckedChangeListener { group, checkedId ->
             val chosen = group.findViewById<RadioButton>(checkedId)?.tag as? String
             if (chosen != null) {
@@ -597,6 +593,10 @@ class MainActivity : Activity() {
 
         val alertCard = card()
         alertCard.addView(modeGroup, matchWrap())
+        alertCard.addView(label(
+            "The notification tray shows only Protection ON/OFF and prayer reminders. Content-detection warnings are not posted there; the popup option still shows an on-screen warning.",
+            12f, TEXT_MUTED
+        ).apply { setPadding(dp(2), dp(4), dp(2), dp(10)) }, matchWrap())
         permissionText = label("", 12f, TEXT_MUTED).apply {
             setPadding(dp(2), dp(8), dp(2), 0)
         }
