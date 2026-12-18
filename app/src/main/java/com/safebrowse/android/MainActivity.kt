@@ -1402,7 +1402,7 @@ class MainActivity : Activity() {
         permissionText.text = if (mode == MODE_POPUP) {
             if (overlayGranted) "Popup permission: enabled" else "Popup permission: not enabled. Alerts will fall back to notifications."
         } else {
-            "Notification-only mode does not need overlay or Accessibility permissions."
+            "Status and prayer reminders do not need overlay or Accessibility permissions."
         }
 
         if (::usageAccessText.isInitialized) {
