@@ -741,7 +741,12 @@ class MainActivity : Activity() {
         val today = LocalDate.now()
         val times = getCachedPrayerTimes(today) ?: return false
         val now = LocalTime.now()
-        return trackerDay == today && !now.isBefore(times.fajr) && now.isBefore(times.isha)
+        // Hajat opens at Fajr and stays available until the next Fajr boundary.
+        return when (trackerDay) {
+            today -> !now.isBefore(times.fajr)
+            today.minusDays(1) -> now.isBefore(times.fajr)
+            else -> false
+        }
     }
 
     private fun isNightChoiceAvailable(trackerDay: LocalDate): Boolean {
@@ -903,17 +908,17 @@ class MainActivity : Activity() {
             val fajrLabel = times.fajr.format(formatter)
             val ishaLabel = times.isha.format(formatter)
             if (trackerDay == nowDate) {
-                hajatTimingText.text = if (LocalTime.now().isBefore(times.isha)) {
-                    "Available after Fajr ($fajrLabel) until Isha ($ishaLabel)."
+                hajatTimingText.text = if (!LocalTime.now().isBefore(times.fajr)) {
+                    "Available after Fajr ($fajrLabel) until the next Fajr."
                 } else {
-                    "The Hajat window ended at Isha ($ishaLabel) for today."
+                    "The Hajat window opens after Fajr ($fajrLabel)."
                 }
                 nightChoiceTimingText.text =
                     "Available after Isha ($ishaLabel) until 12:00 AM (midnight). Choose only one."
                 tahajjudTimingText.text =
                     "Available after Isha ($ishaLabel) until the next Fajr."
             } else {
-                hajatTimingText.text = "The Hajat window for this tracker day ended at Isha."
+                hajatTimingText.text = "Available for the previous tracker day until Fajr ($fajrLabel) this morning."
                 nightChoiceTimingText.text = "The Tauba/Shukar window for this tracker day ended at 12:00 AM."
                 tahajjudTimingText.text =
                     "Available after last night's Isha until Fajr ($fajrLabel) this morning."
