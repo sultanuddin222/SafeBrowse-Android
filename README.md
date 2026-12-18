@@ -26,7 +26,7 @@ All frame conversion, object detection, crop classification, and temporal voting
 
 ## Nafil tracker
 
-The tracker day runs from Fajr until the next Fajr. Each tracker day has one daily Nafil choice: Salat ul Hajat or Salat ul Shukar, selected from a dropdown and counted as one completion. Tahajjud is tracked separately and is available after Isha until the next day's Fajr. Completion history and the SafeBrowse usage summaries remain stored locally on the phone. Older Salat ul Tawbah records are retained in the local database for data preservation but are no longer shown or counted in the tracker.
+The tracker day runs from Fajr until the next Fajr. Salat ul Hajat is a required daily check-off and is available after Fajr until Isha. The dropdown offers one optional night prayer: Salat ul Tauba or Salat ul Shukar, available after Isha until midnight; only one can count per tracker day. Tahajjud is tracked separately and is available after Isha until the start of Fajr. The tracker shows a month-by-month calendar; selecting a date displays the three prayer check-offs and the SafeBrowse activity summary for that Fajr-to-Fajr day. Prayer windows display the actual Fajr and Isha times loaded for the selected city. Completion history and SafeBrowse usage summaries remain stored locally on the phone; legacy Tawbah and Shukar records are retained and mapped into the updated tracker where possible.
 
 ## Turning protection off
 
