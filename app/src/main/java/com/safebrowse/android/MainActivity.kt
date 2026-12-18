@@ -902,11 +902,22 @@ class MainActivity : Activity() {
         if (times != null) {
             val fajrLabel = times.fajr.format(formatter)
             val ishaLabel = times.isha.format(formatter)
-            hajatTimingText.text = "Available after Fajr ($fajrLabel) until Isha ($ishaLabel)."
-            nightChoiceTimingText.text =
-                "Available after Isha ($ishaLabel) until 12:00 AM (midnight). Choose only one."
-            tahajjudTimingText.text =
-                "Available after Isha ($ishaLabel) until Fajr ($fajrLabel) the next morning."
+            if (trackerDay == nowDate) {
+                hajatTimingText.text = if (LocalTime.now().isBefore(times.isha)) {
+                    "Available after Fajr ($fajrLabel) until Isha ($ishaLabel)."
+                } else {
+                    "The Hajat window ended at Isha ($ishaLabel) for today."
+                }
+                nightChoiceTimingText.text =
+                    "Available after Isha ($ishaLabel) until 12:00 AM (midnight). Choose only one."
+                tahajjudTimingText.text =
+                    "Available after Isha ($ishaLabel) until the next Fajr."
+            } else {
+                hajatTimingText.text = "The Hajat window for this tracker day ended at Isha."
+                nightChoiceTimingText.text = "The Tauba/Shukar window for this tracker day ended at 12:00 AM."
+                tahajjudTimingText.text =
+                    "Available after last night's Isha until Fajr ($fajrLabel) this morning."
+            }
         } else {
             hajatTimingText.text = "Available after Fajr and before Isha. Prayer timings are loading."
             nightChoiceTimingText.text = "Available after Isha until 12:00 AM (midnight). Choose only one."
