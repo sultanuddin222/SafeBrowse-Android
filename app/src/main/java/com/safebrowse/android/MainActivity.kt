@@ -245,10 +245,10 @@ class MainActivity : Activity() {
         ))
 
         root.setOnApplyWindowInsetsListener { view, insets ->
+            @Suppress("DEPRECATION")
             val bottomInset = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 insets.getInsets(WindowInsets.Type.navigationBars()).bottom
             } else {
-                @Suppress("DEPRECATION")
                 insets.systemWindowInsetBottom
             }
             if (view.paddingBottom != bottomInset) {
@@ -1018,6 +1018,7 @@ class MainActivity : Activity() {
             isFocusable = true
             setOnClickListener {
                 calendarMonth = (calendarMonth ?: month).minusMonths(1)
+                selectedHistoryDate = calendarMonth!!.atEndOfMonth()
                 refreshHistoryCalendar(database, activeDay)
             }
         }
@@ -1037,6 +1038,11 @@ class MainActivity : Activity() {
             setOnClickListener {
                 if (calendarMonth!! < YearMonth.from(activeDay)) {
                     calendarMonth = calendarMonth!!.plusMonths(1)
+                    selectedHistoryDate = if (calendarMonth == YearMonth.from(activeDay)) {
+                        activeDay
+                    } else {
+                        calendarMonth!!.atEndOfMonth()
+                    }
                     refreshHistoryCalendar(database, activeDay)
                 }
             }
