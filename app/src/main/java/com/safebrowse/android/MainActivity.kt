@@ -21,6 +21,7 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.content.res.ColorStateList
 import android.widget.Button
 import android.widget.ArrayAdapter
@@ -38,6 +39,7 @@ import android.widget.TextView
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.Executors
@@ -61,6 +63,8 @@ class MainActivity : Activity() {
         private const val KEY_PRAYER_ISHA = "prayer_isha"
         private const val KEY_SELECTED_CHOICE_DATE = "nafil_choice_date"
         private const val KEY_SELECTED_CHOICE = "nafil_choice"
+        private const val KEY_SELECTED_NIGHT_CHOICE_DATE = "nafil_night_choice_date"
+        private const val KEY_SELECTED_NIGHT_CHOICE = "nafil_night_choice"
         private const val MODE_NOTIFICATION = "notification"
         private const val MODE_POPUP = "popup"
         private const val DEFAULT_THRESHOLD = 90
@@ -101,8 +105,14 @@ class MainActivity : Activity() {
     private lateinit var warningCountText: TextView
     private lateinit var coverageText: TextView
     private lateinit var historyContainer: LinearLayout
-    private lateinit var choiceSpinner: Spinner
-    private lateinit var choiceCheckBox: CheckBox
+    private lateinit var hajatCheckBox: CheckBox
+    private lateinit var nightChoiceSpinner: Spinner
+    private lateinit var nightChoiceCheckBox: CheckBox
+    private lateinit var calendarMonthLabel: TextView
+    private lateinit var calendarGrid: LinearLayout
+    private lateinit var historyDetail: TextView
+    private var calendarMonth: YearMonth? = null
+    private var selectedHistoryDate: LocalDate? = null
     private lateinit var tahajjudCheckBox: CheckBox
     private lateinit var pageHost: FrameLayout
     private lateinit var homePageView: View
@@ -231,7 +241,21 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams.MATCH_PARENT, dp(68)
         ))
 
+        root.setOnApplyWindowInsetsListener { view, insets ->
+            val bottomInset = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                insets.getInsets(WindowInsets.Type.navigationBars()).bottom
+            } else {
+                @Suppress("DEPRECATION")
+                insets.systemWindowInsetBottom
+            }
+            if (view.paddingBottom != bottomInset) {
+                view.setPadding(view.paddingLeft, view.paddingTop, view.paddingRight, bottomInset)
+            }
+            insets
+        }
+
         setContentView(root)
+        root.requestApplyInsets()
         showPage(PAGE_HOME)
         refreshSettingsUi()
     }
@@ -320,52 +344,82 @@ class MainActivity : Activity() {
         }
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(24), dp(20), dp(28))
+            setPadding(dp(20), dp(24), dp(20), dp(30))
         }
 
         page.addView(label("Nafil Tracker", 27f, PURPLE).apply {
             typeface = Typeface.DEFAULT_BOLD
         }, matchWrap())
         page.addView(label(
-            "Track one daily choice and Tahajjud. Your tracker day runs from Fajr to the next Fajr.",
+            "Track your required daily Salat ul Hajat, choose either Salat ul Tauba or Salat ul Shukar, and record Tahajjud.",
             13f, TEXT_MUTED
         ).apply { setPadding(0, dp(5), 0, dp(18)) }, matchWrap())
 
         val trackerCard = card()
-        trackerDayText = label("Nafil day", 15f, TEXT_DARK).apply {
+        trackerDayText = label("Nafil tracker", 16f, TEXT_DARK).apply {
             typeface = Typeface.DEFAULT_BOLD
             setPadding(0, 0, 0, dp(5))
         }
         trackerCard.addView(trackerDayText, matchWrap())
 
-        dayEndText = label("Daily tracker day runs from Fajr to next Fajr.", 13f, PURPLE).apply {
+        dayEndText = label("Each tracker day runs from Fajr to the next Fajr.", 13f, PURPLE).apply {
             typeface = Typeface.DEFAULT_BOLD
             setPadding(0, 0, 0, dp(12))
         }
         trackerCard.addView(dayEndText, matchWrap())
 
-        prayerTimesText = label("Today's Fajr and Isha times have not been loaded yet.", 13f, TEXT_DARK)
+        prayerTimesText = label("Today's Fajr and Isha timings are loading.", 13f, TEXT_DARK)
         trackerCard.addView(prayerTimesText, matchWrap())
 
-        val choiceHeading = label("Choose one daily Nafil", 16f, TEXT_DARK).apply {
+        val hajatHeading = label("1. Salat ul Hajat — Required daily", 16f, TEXT_DARK).apply {
             typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, dp(20), 0, dp(4))
+            setPadding(0, dp(20), 0, dp(3))
         }
-        trackerCard.addView(choiceHeading, matchWrap())
+        trackerCard.addView(hajatHeading, matchWrap())
         trackerCard.addView(label(
-            "Select either Salat ul Hajat or Salat ul Shukar. Only one choice is counted for each tracker day.",
+            "Available after Fajr and before Isha.",
             12f, TEXT_MUTED
-        ).apply { setPadding(0, 0, 0, dp(8)) }, matchWrap())
+        ).apply { setPadding(0, 0, 0, dp(3)) }, matchWrap())
 
-        choiceSpinner = Spinner(this).apply {
+        hajatCheckBox = CheckBox(this).apply {
+            text = "I completed Salat ul Hajat  •  نمازِ حاجت"
+            textSize = 15f
+            setTextColor(TEXT_DARK)
+            setPadding(0, dp(5), 0, dp(5))
+            buttonTintList = ColorStateList.valueOf(PURPLE)
+            setOnClickListener {
+                val day = activeNawafilDate()
+                val completed = isChecked
+                if (!isHajatAvailable(day) && completed) {
+                    refreshTrackerUi()
+                    return@setOnClickListener
+                }
+                TrackerDatabase.get(this@MainActivity)
+                    .setCompleted(day.toString(), "hajat", completed)
+                refreshTrackerUi()
+            }
+        }
+        trackerCard.addView(hajatCheckBox, matchWrap())
+
+        val nightHeading = label("2. Choose one: Salat ul Tauba or Salat ul Shukar", 16f, TEXT_DARK).apply {
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, dp(18), 0, dp(3))
+        }
+        trackerCard.addView(nightHeading, matchWrap())
+        trackerCard.addView(label(
+            "Available after Isha until 12:00 AM (midnight). Only one of these can be counted each day.",
+            12f, TEXT_MUTED
+        ).apply { setPadding(0, 0, 0, dp(7)) }, matchWrap())
+
+        nightChoiceSpinner = Spinner(this).apply {
             adapter = ArrayAdapter(
                 this@MainActivity,
                 android.R.layout.simple_spinner_item,
-                listOf("Salat ul Hajat  •  نمازِ حاجت", "Salat ul Shukar  •  نمازِ شکر")
+                listOf("Salat ul Tauba  •  نمازِ توبہ", "Salat ul Shukar  •  نمازِ شکر")
             ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
             setPadding(dp(8), dp(4), dp(8), dp(4))
         }
-        choiceSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+        nightChoiceSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
             override fun onItemSelected(
                 parent: AdapterView<*>?,
@@ -373,47 +427,47 @@ class MainActivity : Activity() {
                 position: Int,
                 id: Long
             ) {
-                val key = if (position == 1) "shukar" else "hajat"
+                val key = if (position == 1) "shukar" else "tauba"
                 getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                     .edit()
-                    .putString(KEY_SELECTED_CHOICE_DATE, activeNawafilDate().toString())
-                    .putString(KEY_SELECTED_CHOICE, key)
+                    .putString(KEY_SELECTED_NIGHT_CHOICE_DATE, activeNawafilDate().toString())
+                    .putString(KEY_SELECTED_NIGHT_CHOICE, key)
                     .apply()
-                refreshDailyChoiceControl()
+                refreshNightChoiceControl()
             }
         }
-        trackerCard.addView(choiceSpinner, matchWrap())
+        trackerCard.addView(nightChoiceSpinner, matchWrap())
 
-        choiceCheckBox = CheckBox(this).apply {
-            text = "I completed the selected Nafil"
+        nightChoiceCheckBox = CheckBox(this).apply {
+            text = "I completed the selected prayer"
             textSize = 15f
             setTextColor(TEXT_DARK)
-            setPadding(0, dp(10), 0, dp(5))
+            setPadding(0, dp(7), 0, dp(5))
             buttonTintList = ColorStateList.valueOf(PURPLE)
             setOnClickListener {
                 val day = activeNawafilDate()
-                val key = selectedChoiceKey()
+                val key = selectedNightChoiceKey()
                 val completed = isChecked
-                if (!isDailyChoiceAvailable(day) && completed) {
+                if (!isNightChoiceAvailable(day) && completed) {
                     refreshTrackerUi()
                     return@setOnClickListener
                 }
                 TrackerDatabase.get(this@MainActivity)
-                    .setDailyChoiceCompleted(day.toString(), key, completed)
+                    .setNightChoiceCompleted(day.toString(), key, completed)
                 refreshTrackerUi()
             }
         }
-        trackerCard.addView(choiceCheckBox, matchWrap())
+        trackerCard.addView(nightChoiceCheckBox, matchWrap())
 
-        val tahajjudHeading = label("Tahajjud", 16f, TEXT_DARK).apply {
+        val tahajjudHeading = label("3. Tahajjud", 16f, TEXT_DARK).apply {
             typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, dp(18), 0, dp(4))
+            setPadding(0, dp(18), 0, dp(3))
         }
         trackerCard.addView(tahajjudHeading, matchWrap())
         trackerCard.addView(label(
-            "Available after Isha until the next day's Fajr.",
+            "Available after Isha until the start of Fajr.",
             12f, TEXT_MUTED
-        ).apply { setPadding(0, 0, 0, dp(4)) }, matchWrap())
+        ).apply { setPadding(0, 0, 0, dp(3)) }, matchWrap())
 
         tahajjudCheckBox = CheckBox(this).apply {
             text = "I prayed Tahajjud  •  تہجد"
@@ -452,11 +506,16 @@ class MainActivity : Activity() {
             12f, TEXT_MUTED
         ).apply { setPadding(0, dp(4), 0, 0) }, matchWrap())
 
-        val historyHeading = label("Recent daily history", 14f, TEXT_DARK).apply {
+        val historyHeading = label("Completion calendar", 16f, TEXT_DARK).apply {
             typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, dp(20), 0, dp(7))
+            setPadding(0, dp(22), 0, dp(3))
         }
         trackerCard.addView(historyHeading, matchWrap())
+        trackerCard.addView(label(
+            "Select a date to see what you completed. Each date represents a Fajr-to-Fajr tracker day.",
+            12f, TEXT_MUTED
+        ).apply { setPadding(0, 0, 0, dp(8)) }, matchWrap())
+
         historyContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
@@ -665,31 +724,33 @@ class MainActivity : Activity() {
         if (page == PAGE_SETTINGS) refreshSettingsUi()
     }
 
-    private fun selectedChoiceKey(): String =
-        if (::choiceSpinner.isInitialized && choiceSpinner.selectedItemPosition == 1) "shukar" else "hajat"
+    private fun selectedNightChoiceKey(): String =
+        if (::nightChoiceSpinner.isInitialized && nightChoiceSpinner.selectedItemPosition == 1) "shukar" else "tauba"
 
-    private fun isDailyChoiceAvailable(trackerDay: LocalDate): Boolean {
-        // The daily choice stays open for the whole Fajr-to-Fajr tracker day,
-        // including the period after midnight before the next Fajr.
-        return trackerDay == activeNawafilDate() &&
-            getCachedPrayerTimes(LocalDate.now()) != null
-    }
-
-    /**
-     * The tracker day starts at Fajr. A Tahajjud session after midnight still
-     * belongs to the evening that began after Isha on the previous date.
-     */
     private fun activeNawafilDate(): LocalDate {
         val today = LocalDate.now()
         val fajr = getCachedPrayerTimes(today)?.fajr ?: LocalTime.of(5, 0)
         return if (LocalTime.now().isBefore(fajr)) today.minusDays(1) else today
     }
 
+    private fun isHajatAvailable(trackerDay: LocalDate): Boolean {
+        val today = LocalDate.now()
+        val times = getCachedPrayerTimes(today) ?: return false
+        val now = LocalTime.now()
+        return trackerDay == today && !now.isBefore(times.fajr) && now.isBefore(times.isha)
+    }
+
+    private fun isNightChoiceAvailable(trackerDay: LocalDate): Boolean {
+        val today = LocalDate.now()
+        val times = getCachedPrayerTimes(today) ?: return false
+        val now = LocalTime.now()
+        return trackerDay == today && !now.isBefore(times.isha) && now.isBefore(LocalTime.MIDNIGHT)
+    }
+
     private fun isTahajjudAvailable(trackerDay: LocalDate): Boolean {
         val today = LocalDate.now()
         val now = LocalTime.now()
         val times = getCachedPrayerTimes(today) ?: return false
-
         return when (trackerDay) {
             today -> !now.isBefore(times.isha)
             today.minusDays(1) -> now.isBefore(times.fajr)
@@ -697,19 +758,29 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun refreshDailyChoiceControl() {
-        if (!::choiceCheckBox.isInitialized || !::choiceSpinner.isInitialized) return
+    private fun refreshHajatControl(database: TrackerDatabase, day: LocalDate) {
+        if (!::hajatCheckBox.isInitialized) return
+        val completed = database.getCompletionTime(day.toString(), "hajat") != null
+        if (hajatCheckBox.isChecked != completed) hajatCheckBox.isChecked = completed
+        val available = isHajatAvailable(day)
+        hajatCheckBox.isEnabled = available || completed
+        hajatCheckBox.setTextColor(if (completed) GREEN else if (available) TEXT_DARK else TEXT_MUTED)
+        hajatCheckBox.buttonTintList = ColorStateList.valueOf(if (completed) GREEN else PURPLE)
+    }
+
+    private fun refreshNightChoiceControl() {
+        if (!::nightChoiceCheckBox.isInitialized || !::nightChoiceSpinner.isInitialized) return
         val day = activeNawafilDate()
-        val key = selectedChoiceKey()
-        val completed = TrackerDatabase.get(this).getCompletionTime(day.toString(), key) != null
-        if (choiceCheckBox.isChecked != completed) choiceCheckBox.isChecked = completed
-        choiceCheckBox.isEnabled = isDailyChoiceAvailable(day) || completed
-        choiceCheckBox.setTextColor(
-            if (completed) GREEN else if (isDailyChoiceAvailable(day)) TEXT_DARK else TEXT_MUTED
-        )
-        choiceCheckBox.buttonTintList = ColorStateList.valueOf(
-            if (completed) GREEN else PURPLE
-        )
+        val key = selectedNightChoiceKey()
+        val database = TrackerDatabase.get(this)
+        val storedKey = database.getNightChoiceKey(day.toString())
+        val completed = storedKey == key || (key == "tauba" && storedKey == "tawbah")
+        if (nightChoiceCheckBox.isChecked != completed) nightChoiceCheckBox.isChecked = completed
+        val available = isNightChoiceAvailable(day)
+        nightChoiceCheckBox.isEnabled = available || completed
+        nightChoiceCheckBox.setTextColor(if (completed) GREEN else if (available) TEXT_DARK else TEXT_MUTED)
+        nightChoiceCheckBox.buttonTintList = ColorStateList.valueOf(if (completed) GREEN else PURPLE)
+        nightChoiceSpinner.isEnabled = available || storedKey != null
     }
 
     private fun loadPrayerTimesIfNeeded() {
@@ -821,22 +892,27 @@ class MainActivity : Activity() {
                 "Today's prayer times  •  Fajr: ${times.fajr.format(formatter)}  •  Isha: ${times.isha.format(formatter)}"
         }
 
+        refreshHajatControl(database, trackerDay)
+
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val completionKey = database.getDailyChoiceKey(trackerDay.toString())
-        val selectedKey = if (prefs.getString(KEY_SELECTED_CHOICE_DATE, "") == trackerDay.toString()) {
-            prefs.getString(KEY_SELECTED_CHOICE, completionKey ?: "hajat") ?: "hajat"
-        } else {
-            completionKey ?: "hajat"
+        val existingNightChoice = database.getNightChoiceKey(trackerDay.toString())
+        val storedNightChoice = if (
+            prefs.getString(KEY_SELECTED_NIGHT_CHOICE_DATE, "") == trackerDay.toString()
+        ) prefs.getString(KEY_SELECTED_NIGHT_CHOICE, null) else null
+        val selectedKey = when {
+            storedNightChoice == "tauba" || storedNightChoice == "shukar" -> storedNightChoice
+            existingNightChoice == "shukar" -> "shukar"
+            else -> "tauba"
         }
         val selectionIndex = if (selectedKey == "shukar") 1 else 0
-        if (choiceSpinner.selectedItemPosition != selectionIndex) {
-            choiceSpinner.setSelection(selectionIndex, false)
+        if (nightChoiceSpinner.selectedItemPosition != selectionIndex) {
+            nightChoiceSpinner.setSelection(selectionIndex, false)
         }
         prefs.edit()
-            .putString(KEY_SELECTED_CHOICE_DATE, trackerDay.toString())
-            .putString(KEY_SELECTED_CHOICE, selectedKey)
+            .putString(KEY_SELECTED_NIGHT_CHOICE_DATE, trackerDay.toString())
+            .putString(KEY_SELECTED_NIGHT_CHOICE, selectedKey)
             .apply()
-        refreshDailyChoiceControl()
+        refreshNightChoiceControl()
 
         val tahajjudDone = database.getCompletionTime(trackerDay.toString(), "tahajjud") != null
         val tahajjudAvailable = isTahajjudAvailable(trackerDay)
@@ -870,7 +946,9 @@ class MainActivity : Activity() {
                 "Enable Usage Access in Settings to calculate SafeBrowse ON duration and percentage."
         }
 
-        refreshHistoryList(database, trackerDay)
+        if (calendarMonth == null) calendarMonth = YearMonth.from(trackerDay)
+        if (selectedHistoryDate == null) selectedHistoryDate = trackerDay
+        refreshHistoryCalendar(database, trackerDay)
     }
 
     private fun refreshCoverageSnapshot(day: LocalDate) {
@@ -896,71 +974,162 @@ class MainActivity : Activity() {
                         "SafeBrowse ON during phone use: waiting for phone use.\nSafeBrowse ON percentage: —"
                     else -> safeBrowseUsageSummary(result)
                 }
-                refreshHistoryList(database, activeNawafilDate())
+                refreshHistoryCalendar(database, activeNawafilDate())
                 requestProtectionNotificationRefresh()
             }
         }
     }
 
-    private fun refreshHistoryList(database: TrackerDatabase, activeDay: LocalDate) {
+    private fun refreshHistoryCalendar(database: TrackerDatabase, activeDay: LocalDate) {
         if (!::historyContainer.isInitialized) return
+        if (calendarMonth == null) calendarMonth = YearMonth.from(activeDay)
+        if (selectedHistoryDate == null) selectedHistoryDate = activeDay
+
+        val month = calendarMonth ?: YearMonth.from(activeDay)
         historyContainer.removeAllViews()
-        val formatter = DateTimeFormatter.ofPattern("EEE, dd MMM")
 
-        for (offset in 6 downTo 0) {
-            val day = activeDay.minusDays(offset.toLong())
-            val dayKey = day.toString()
-            val completed = database.getCompletionCount(dayKey)
-            val dailyChoice = database.getDailyChoiceKey(dayKey)
-            val tahajjudDone = database.getCompletionTime(dayKey, "tahajjud") != null
-            val warnings = database.warningCount(day)
-            val coverage = database.getCoverage(day)
-            val isCurrent = day == activeDay
-
-            val rowColor = when {
-                completed > 0 -> 0xFFE5F4EB.toInt()
-                isCurrent -> 0xFFF0EEF5.toInt()
-                else -> 0xFFFCE9E8.toInt()
+        val monthHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val previous = label("‹", 28f, PURPLE).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(10), 0, dp(10), 0)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                calendarMonth = (calendarMonth ?: month).minusMonths(1)
+                refreshHistoryCalendar(database, activeDay)
             }
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(10), dp(9), dp(10), dp(9))
-                background = GradientDrawable().apply {
-                    setColor(rowColor)
-                    cornerRadius = dp(10).toFloat()
+        }
+        monthHeader.addView(previous, LinearLayout.LayoutParams(dp(48), dp(42)))
+        calendarMonthLabel = label(month.format(DateTimeFormatter.ofPattern("MMMM yyyy")), 15f, TEXT_DARK).apply {
+            gravity = Gravity.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        monthHeader.addView(calendarMonthLabel, LinearLayout.LayoutParams(0, dp(42), 1f))
+        val next = label("›", 28f, PURPLE).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(10), 0, dp(10), 0)
+            isClickable = true
+            isFocusable = true
+            isEnabled = month < YearMonth.from(activeDay)
+            alpha = if (isEnabled) 1f else 0.3f
+            setOnClickListener {
+                if (calendarMonth!! < YearMonth.from(activeDay)) {
+                    calendarMonth = calendarMonth!!.plusMonths(1)
+                    refreshHistoryCalendar(database, activeDay)
                 }
             }
-            val status = when {
-                completed > 0 -> "GREEN • $completed/2 completed"
-                isCurrent -> "PENDING • 0/2 completed"
-                else -> "RED • No Nafil recorded"
-            }
-            val title = label("${day.format(formatter)}   $status", 13f, TEXT_DARK).apply {
-                typeface = Typeface.DEFAULT_BOLD
-            }
-            row.addView(title, matchWrap())
-
-            val choiceLabel = when (dailyChoice) {
-                "hajat" -> "Salat ul Hajat"
-                "shukar" -> "Salat ul Shukar"
-                else -> "Daily choice: —"
-            }
-            val detail = label(
-                "$choiceLabel • Tahajjud: ${if (tahajjudDone) "Completed" else "—"}",
-                12f, TEXT_MUTED
-            ).apply { setPadding(0, dp(3), 0, 0) }
-            row.addView(detail, matchWrap())
-
-            val usageDetail = label(
-                "Warnings: $warnings • SafeBrowse ON: ${coverage?.let { if (it.screenActiveMillis > 0L) "${formatDuration(it.protectedMillis)} (${it.percent}%)" else "—" } ?: "—"}",
-                11f, TEXT_MUTED
-            ).apply { setPadding(0, dp(3), 0, 0) }
-            row.addView(usageDetail, matchWrap())
-
-            historyContainer.addView(row, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(6) })
         }
+        monthHeader.addView(next, LinearLayout.LayoutParams(dp(48), dp(42)))
+        historyContainer.addView(monthHeader, matchWrap())
+
+        calendarGrid = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val weekdays = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+        val weekdayRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        weekdays.forEach { dayName ->
+            weekdayRow.addView(label(dayName, 10f, TEXT_MUTED).apply {
+                gravity = Gravity.CENTER
+                typeface = Typeface.DEFAULT_BOLD
+            }, LinearLayout.LayoutParams(0, dp(30), 1f))
+        }
+        calendarGrid.addView(weekdayRow, matchWrap())
+
+        val firstOffset = month.atDay(1).dayOfWeek.value - 1
+        var slot = 0
+        while (slot < 42) {
+            val weekRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            repeat(7) {
+                val dayNumber = slot - firstOffset + 1
+                val cell = if (dayNumber in 1..month.lengthOfMonth()) {
+                    val date = month.atDay(dayNumber)
+                    val dayKey = date.toString()
+                    val hajatDone = database.getCompletionTime(dayKey, "hajat") != null
+                    val nightChoice = database.getNightChoiceKey(dayKey)
+                    val tahajjudDone = database.getCompletionTime(dayKey, "tahajjud") != null
+                    val count = (if (hajatDone) 1 else 0) +
+                        (if (nightChoice != null) 1 else 0) +
+                        (if (tahajjudDone) 1 else 0)
+                    val selected = date == selectedHistoryDate
+                    val future = date.isAfter(activeDay)
+                    val cellColor = when {
+                        selected -> PURPLE
+                        count == 3 -> 0xFFD9F0E3.toInt()
+                        count > 0 -> 0xFFE9F5ED.toInt()
+                        future -> 0xFFF7F6F9.toInt()
+                        date == activeDay -> 0xFFF0EDFF.toInt()
+                        else -> 0xFFFCECEA.toInt()
+                    }
+                    TextView(this).apply {
+                        text = "$dayNumber\n${if (future) "" else "$count/3"}"
+                        textSize = 11f
+                        gravity = Gravity.CENTER
+                        setTextColor(if (selected) Color.WHITE else if (future) 0xFFB7B2C0.toInt() else TEXT_DARK)
+                        background = GradientDrawable().apply {
+                            setColor(cellColor)
+                            cornerRadius = dp(9).toFloat()
+                        }
+                        isEnabled = !future
+                        isClickable = !future
+                        isFocusable = !future
+                        setOnClickListener {
+                            selectedHistoryDate = date
+                            refreshHistoryCalendar(database, activeDay)
+                        }
+                    }
+                } else {
+                    TextView(this)
+                }
+                val params = LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+                    setMargins(dp(2), dp(2), dp(2), dp(2))
+                }
+                weekRow.addView(cell, params)
+                slot++
+            }
+            calendarGrid.addView(weekRow, matchWrap())
+        }
+        historyContainer.addView(calendarGrid, matchWrap())
+
+        historyContainer.addView(label(
+            "Green = at least one completed • Purple = selected • 0/3 to 3/3 = daily progress",
+            10f, TEXT_MUTED
+        ).apply { setPadding(0, dp(6), 0, dp(8)) }, matchWrap())
+
+        val selectedDate = selectedHistoryDate ?: activeDay
+        val detailDateText = selectedDate.format(DateTimeFormatter.ofPattern("EEEE, dd MMMM yyyy"))
+        val hajatDone = database.getCompletionTime(selectedDate.toString(), "hajat") != null
+        val nightChoice = database.getNightChoiceKey(selectedDate.toString())
+        val tahajjudDone = database.getCompletionTime(selectedDate.toString(), "tahajjud") != null
+        val count = (if (hajatDone) 1 else 0) +
+            (if (nightChoice != null) 1 else 0) +
+            (if (tahajjudDone) 1 else 0)
+        val nightLabel = when (nightChoice) {
+            "tauba", "tawbah" -> "Salat ul Tauba"
+            "shukar" -> "Salat ul Shukar"
+            else -> "Not recorded"
+        }
+        val warnings = database.warningCount(selectedDate)
+        val coverage = database.getCoverage(selectedDate)
+        val details = "$detailDateText\n" +
+            "Salat ul Hajat: ${if (hajatDone) "Completed" else "Not recorded"}\n" +
+            "Salat ul Tauba / Shukar: $nightLabel\n" +
+            "Tahajjud: ${if (tahajjudDone) "Completed" else "Not recorded"}\n" +
+            "Nafil progress: $count/3  •  Warnings: $warnings\n" +
+            "SafeBrowse ON: ${coverage?.let { if (it.screenActiveMillis > 0L) "${formatDuration(it.protectedMillis)} (${it.percent}%)" else "—" } ?: "—"}"
+        historyDetail = label(details, 12f, TEXT_DARK).apply {
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = GradientDrawable().apply {
+                setColor(0xFFF7F5FB.toInt())
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), 0xFFE9E6F0.toInt())
+            }
+        }
+        historyContainer.addView(historyDetail, matchWrap())
     }
 
     private fun safeBrowseUsageSummary(snapshot: CoverageSnapshot): String =
