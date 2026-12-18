@@ -193,7 +193,6 @@ internal object PrayerReminderNotifications {
         }
     }
 
-    const val REFRESH_ACTION: String = ALARM_ACTION
 }
 
 /** Inexact alarm receiver: re-checks prayer windows without keeping an app process alive. */
@@ -207,6 +206,15 @@ class PrayerReminderReceiver : BroadcastReceiver() {
 class PrayerReminderBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent?.action == Intent.ACTION_BOOT_COMPLETED) {
+            // Android ends MediaProjection sessions at reboot, so protection
+            // must be represented as OFF until the user starts it again.
+            val prefs = context.getSharedPreferences("safebrowse_state", Context.MODE_PRIVATE)
+            prefs.edit()
+                .putBoolean("capture_active", false)
+                .putBoolean("model_ready", false)
+                .apply()
+            TrackerDatabase.get(context).recordProtectionState(false)
+            ScreenCaptureService.showProtectionOffNotification(context)
             PrayerReminderNotifications.refresh(context, scheduleNext = true)
         }
     }
