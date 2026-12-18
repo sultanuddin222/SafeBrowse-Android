@@ -58,6 +58,9 @@ class ScreenCaptureService : Service() {
         @Volatile
         private var protectionRunningInProcess = false
 
+        @Volatile
+        private var lastNotifiedProtectionState: Boolean? = null
+
         fun isProtectionRunningInProcess(): Boolean = protectionRunningInProcess
 
         /**
@@ -75,7 +78,13 @@ class ScreenCaptureService : Service() {
                     .putBoolean(KEY_MODEL_READY, false)
                     .apply()
             }
-            showProtectionOffNotification(context)
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val statusNotificationVisible = manager.activeNotifications.any {
+                it.id == NOTIFICATION_ID
+            }
+            if (lastNotifiedProtectionState != false || !statusNotificationVisible) {
+                showProtectionOffNotification(context)
+            }
         }
 
         /** Keep an OFF state visible after the foreground capture service stops. */
@@ -110,6 +119,7 @@ class ScreenCaptureService : Service() {
                 .setOnlyAlertOnce(true)
                 .setCategory(Notification.CATEGORY_STATUS)
                 .build()
+            lastNotifiedProtectionState = false
             try {
                 manager.notify(NOTIFICATION_ID, notification)
             } catch (_: SecurityException) {
@@ -495,6 +505,7 @@ class ScreenCaptureService : Service() {
 
     private fun updateProtectionNotification() {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        lastNotifiedProtectionState = true
         manager.notify(NOTIFICATION_ID, buildProtectionNotification())
     }
 
