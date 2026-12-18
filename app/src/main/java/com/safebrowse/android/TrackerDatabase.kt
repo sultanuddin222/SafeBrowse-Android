@@ -71,11 +71,25 @@ internal class TrackerDatabase private constructor(context: Context) :
         }
     }
 
-    /** One of Hajat or Shukar counts as one daily choice, never two. */
+    /** Returns the selected optional night prayer, including legacy Tawbah records. */
+    fun getNightChoiceKey(day: String): String? {
+        readableDatabase.rawQuery(
+            "SELECT salat_key FROM nawafil WHERE day=? AND salat_key IN ('tauba','tawbah','shukar') " +
+                "ORDER BY completed_at DESC LIMIT 1",
+            arrayOf(day)
+        ).use { cursor ->
+            return if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }
+
+    /** Hajat is tracked separately; Tauba/Shukar are mutually exclusive; Tahajjud is separate. */
     fun getCompletionCount(day: String): Int {
-        val hasChoice = getDailyChoiceKey(day) != null
+        val hasHajat = getCompletionTime(day, "hajat") != null
+        val hasNightChoice = getNightChoiceKey(day) != null
         val hasTahajjud = getCompletionTime(day, "tahajjud") != null
-        return (if (hasChoice) 1 else 0) + (if (hasTahajjud) 1 else 0)
+        return (if (hasHajat) 1 else 0) +
+            (if (hasNightChoice) 1 else 0) +
+            (if (hasTahajjud) 1 else 0)
     }
 
     /**
@@ -106,6 +120,37 @@ internal class TrackerDatabase private constructor(context: Context) :
                 db.insertOrThrow("nawafil", null, values)
             } else {
                 db.delete("nawafil", "day=? AND salat_key=?", arrayOf(day, key))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    /** Keeps Salat ul Tauba and Salat ul Shukar as a single optional night choice. */
+    fun setNightChoiceCompleted(
+        day: String,
+        key: String,
+        completed: Boolean,
+        atMillis: Long = System.currentTimeMillis()
+    ) {
+        require(key == "tauba" || key == "shukar") { "Unsupported night Nafil choice." }
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            // Remove both modern and legacy Tawbah keys so only one option can count.
+            db.delete(
+                "nawafil",
+                "day=? AND salat_key IN ('tauba','tawbah','shukar')",
+                arrayOf(day)
+            )
+            if (completed) {
+                val values = ContentValues().apply {
+                    put("day", day)
+                    put("salat_key", key)
+                    put("completed_at", atMillis)
+                }
+                db.insertOrThrow("nawafil", null, values)
             }
             db.setTransactionSuccessful()
         } finally {
