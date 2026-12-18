@@ -53,6 +53,30 @@ class ScreenCaptureService : Service() {
         private const val SINGLE_FRAME_DETECTOR_CONFIDENCE = 0.80f
 
         private const val NOTIFICATION_COLOR = 0xFF3420AD.toInt()
+        private const val LEGACY_ALERT_NOTIFICATION_ID = 2100
+
+        @Volatile
+        private var protectionRunningInProcess = false
+
+        fun isProtectionRunningInProcess(): Boolean = protectionRunningInProcess
+
+        /**
+         * A persisted "on" flag is not enough: Android may have killed the
+         * non-sticky MediaProjection service with the app process. Reconcile
+         * that stale flag when the app is opened in a fresh process.
+         */
+        fun syncProtectionStatus(context: Context) {
+            if (protectionRunningInProcess) return
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            if (prefs.getBoolean(KEY_CAPTURE_ACTIVE, false)) {
+                TrackerDatabase.get(context).recordProtectionState(false)
+                prefs.edit()
+                    .putBoolean(KEY_CAPTURE_ACTIVE, false)
+                    .putBoolean(KEY_MODEL_READY, false)
+                    .apply()
+            }
+            showProtectionOffNotification(context)
+        }
 
         /** Keep an OFF state visible after the foreground capture service stops. */
         fun showProtectionOffNotification(context: Context) {
@@ -174,6 +198,7 @@ class ScreenCaptureService : Service() {
             val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             val currentProjection = manager.getMediaProjection(resultCode, resultData)
             projection = currentProjection
+            protectionRunningInProcess = true
             currentProjection.registerCallback(projectionCallback, workerHandler)
 
             getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -433,6 +458,7 @@ class ScreenCaptureService : Service() {
     }
 
     private fun markProtectionOff(error: String) {
+        protectionRunningInProcess = false
         TrackerDatabase.get(this).recordProtectionState(false)
         getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
@@ -474,6 +500,7 @@ class ScreenCaptureService : Service() {
     private fun createNotificationChannels() {
         if (Build.VERSION.SDK_INT >= 26) {
             val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.cancel(LEGACY_ALERT_NOTIFICATION_ID)
             manager.createNotificationChannel(
                 NotificationChannel(
                     CHANNEL_ID,
