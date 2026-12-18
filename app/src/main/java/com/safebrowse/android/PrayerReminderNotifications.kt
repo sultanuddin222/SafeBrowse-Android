@@ -156,6 +156,9 @@ internal object PrayerReminderNotifications {
             return
         }
 
+        val alreadyVisible = manager.activeNotifications.any { it.id == notificationId }
+        if (alreadyVisible) return
+
         val openIntent = PendingIntent.getActivity(
             context,
             notificationId,
