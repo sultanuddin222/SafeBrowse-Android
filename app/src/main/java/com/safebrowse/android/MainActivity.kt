@@ -160,11 +160,7 @@ class MainActivity : Activity() {
         }
         buildScreen()
         refreshProtectionUi()
-        if (!getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getBoolean(KEY_CAPTURE_ACTIVE, false)
-        ) {
-            ScreenCaptureService.showProtectionOffNotification(this)
-        }
+        ScreenCaptureService.syncProtectionStatus(this)
         PrayerReminderNotifications.refresh(this, scheduleNext = true)
         loadPrayerTimesIfNeeded()
         refreshTrackerUi()
@@ -175,11 +171,7 @@ class MainActivity : Activity() {
         if (::toggleButton.isInitialized) {
             refreshProtectionUi()
             refreshSettingsUi()
-            if (!getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                    .getBoolean(KEY_CAPTURE_ACTIVE, false)
-            ) {
-                ScreenCaptureService.showProtectionOffNotification(this)
-            }
+            ScreenCaptureService.syncProtectionStatus(this)
             PrayerReminderNotifications.refresh(this, scheduleNext = false)
             loadPrayerTimesIfNeeded()
             refreshTrackerUi()
