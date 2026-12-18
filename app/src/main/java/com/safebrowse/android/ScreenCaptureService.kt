@@ -22,9 +22,6 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
-import java.time.LocalDate
-import java.time.LocalTime
-import java.time.ZoneId
 
 class ScreenCaptureService : Service() {
 
@@ -36,19 +33,14 @@ class ScreenCaptureService : Service() {
         const val EXTRA_RESULT_DATA = "capture_result_data"
 
         private const val CHANNEL_ID = "safebrowse_capture"
-        private const val ALERT_CHANNEL_ID = "safebrowse_detection_alerts"
         private const val NOTIFICATION_ID = 2001
-        private const val ALERT_NOTIFICATION_ID = 2100
         private const val PREFS_NAME = "safebrowse_state"
         private const val KEY_CAPTURE_ACTIVE = "capture_active"
         private const val KEY_MODEL_READY = "model_ready"
         private const val KEY_LAST_ERROR = "last_error"
         private const val KEY_ALERT_MODE = "alert_mode"
-        private const val KEY_DETECTION_THRESHOLD = "detection_threshold"
         private const val KEY_CUSTOM_WARNING_MESSAGE = "custom_warning_message"
-        private const val MODE_NOTIFICATION = "notification"
         private const val MODE_POPUP = "popup"
-        private const val DEFAULT_THRESHOLD = 90
         private const val ACTIVE_SAMPLE_INTERVAL_MS = 850L
         private const val STATIC_SAMPLE_INTERVAL_MS = 2200L
         private const val CHANGE_CHECK_INTERVAL_MS = 500L
@@ -59,6 +51,40 @@ class ScreenCaptureService : Service() {
         private const val SINGLE_FRAME_DETECTOR_CONFIDENCE = 0.80f
 
         private const val NOTIFICATION_COLOR = 0xFF3420AD.toInt()
+
+        /** Keep an OFF state visible after the foreground capture service stops. */
+        fun showProtectionOffNotification(context: Context) {
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (Build.VERSION.SDK_INT >= 26) {
+                manager.createNotificationChannel(
+                    NotificationChannel(
+                        CHANNEL_ID,
+                        "SafeBrowse protection",
+                        NotificationManager.IMPORTANCE_LOW
+                    ).apply {
+                        description = "Shows whether SafeBrowse protection is on or off."
+                        setShowBadge(false)
+                    }
+                )
+            }
+            val openIntent = PendingIntent.getActivity(
+                context,
+                2003,
+                Intent(context, MainActivity::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val notification = Notification.Builder(context, CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.ic_menu_view)
+                .setColor(NOTIFICATION_COLOR)
+                .setContentTitle("Protection is OFF")
+                .setContentIntent(openIntent)
+                .setAutoCancel(false)
+                .setOngoing(false)
+                .setOnlyAlertOnce(true)
+                .setCategory(Notification.CATEGORY_STATUS)
+                .build()
+            manager.notify(NOTIFICATION_ID, notification)
+        }
     }
 
     private var projection: MediaProjection? = null
@@ -78,43 +104,6 @@ class ScreenCaptureService : Service() {
     private var lastChangeCheckAt = 0L
     private var fastSamplingUntil = 0L
     private var alertLatched = false
-
-    private val notificationRefreshRunnable = object : Runnable {
-        override fun run() {
-            if (isStopping) return
-            if (!getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                    .getBoolean(KEY_CAPTURE_ACTIVE, false)
-            ) return
-
-            val handler = workerHandler
-            if (handler == null) {
-                updateProtectionNotification()
-                mainHandler.postDelayed(this, 60_000L)
-                return
-            }
-
-            handler.post {
-                try {
-                    val database = TrackerDatabase.get(applicationContext)
-                    val snapshot = UsageCoverageCalculator(applicationContext, database)
-                        .calculate(LocalDate.now())
-                    if (snapshot != null) {
-                        database.saveCoverage(LocalDate.now(), snapshot.screenActiveMillis, snapshot.protectedMillis)
-                    }
-                } catch (_: Exception) {
-                    // Keep the last saved coverage value if usage statistics are unavailable.
-                }
-                mainHandler.post {
-                    if (!isStopping && getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                            .getBoolean(KEY_CAPTURE_ACTIVE, false)
-                    ) {
-                        updateProtectionNotification()
-                        mainHandler.postDelayed(this, 60_000L)
-                    }
-                }
-            }
-        }
-    }
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
@@ -138,6 +127,7 @@ class ScreenCaptureService : Service() {
                 if (projection == null && classifier == null) {
                     markProtectionOff("")
                     stopForeground(STOP_FOREGROUND_REMOVE)
+                    showProtectionOffNotification(this)
                     stopSelf()
                 } else {
                     stopCaptureSession(stopProjection = true)
@@ -163,6 +153,7 @@ class ScreenCaptureService : Service() {
 
         if (resultCode != -1 || resultData == null) {
             markProtectionOff("Screen-capture permission was missing or cancelled.")
+            showProtectionOffNotification(this)
             stopSelf()
             return
         }
@@ -193,8 +184,6 @@ class ScreenCaptureService : Service() {
             alertLatched = false
             frameChangeDetector.reset()
             updateProtectionNotification()
-            mainHandler.removeCallbacks(notificationRefreshRunnable)
-            mainHandler.postDelayed(notificationRefreshRunnable, 60_000L)
 
             val metrics = resources.displayMetrics
             val width = metrics.widthPixels
@@ -361,39 +350,18 @@ class ScreenCaptureService : Service() {
     }
 
     private fun showDetectionAlert() {
+        // Keep the detection record locally, but never place content warnings
+        // in the Android notification tray. The popup option remains available.
         TrackerDatabase.get(this).logWarning()
-        updateProtectionNotification()
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val mode = prefs.getString(KEY_ALERT_MODE, MODE_NOTIFICATION) ?: MODE_NOTIFICATION
+        val mode = prefs.getString(KEY_ALERT_MODE, "notification") ?: "notification"
         if (mode == MODE_POPUP && Settings.canDrawOverlays(this)) {
             val custom = prefs.getString(KEY_CUSTOM_WARNING_MESSAGE, null)?.trim().orEmpty()
             val message = if (custom.isBlank()) {
                 "Pause for a moment. Protect your eyes, your attention, and your values."
             } else custom
             warningOverlayController.show(message)
-        } else {
-            showDetectionNotification()
         }
-    }
-
-    private fun showDetectionNotification() {
-        val openIntent = PendingIntent.getActivity(
-            this,
-            ALERT_NOTIFICATION_ID,
-            Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val notification = Notification.Builder(this, ALERT_CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_dialog_alert)
-            .setColor(NOTIFICATION_COLOR)
-            .setContentTitle("Potential content detected")
-            .setContentText("SafeBrowse noticed content that may need your attention.")
-            .setContentIntent(openIntent)
-            .setAutoCancel(true)
-            .setCategory(Notification.CATEGORY_REMINDER)
-            .build()
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        manager.notify(ALERT_NOTIFICATION_ID, notification)
     }
 
     /**
@@ -414,7 +382,6 @@ class ScreenCaptureService : Service() {
         val projectionToStop = projection
         projection = null
 
-        mainHandler.removeCallbacks(notificationRefreshRunnable)
         if (::warningOverlayController.isInitialized) warningOverlayController.dismiss()
 
         val worker = workerHandler
@@ -440,10 +407,8 @@ class ScreenCaptureService : Service() {
             workerHandler = null
 
             mainHandler.post {
-                val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                manager.cancel(NOTIFICATION_ID)
-                manager.cancel(ALERT_NOTIFICATION_ID)
                 stopForeground(STOP_FOREGROUND_REMOVE)
+                showProtectionOffNotification(this@ScreenCaptureService)
                 stopSelf()
             }
         }
@@ -484,69 +449,15 @@ class ScreenCaptureService : Service() {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val stopIntent = Intent(this, ScreenCaptureService::class.java).apply {
-            action = ACTION_STOP
-        }
-        val stopPending = PendingIntent.getService(
-            this,
-            2002,
-            stopIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val database = TrackerDatabase.get(this)
-        val today = LocalDate.now()
-        val warningCount = database.warningCount(today)
-        val coverage = database.getCoverage(today)
-        val coverageText = if (coverage != null && coverage.screenActiveMillis > 0L) {
-            "SafeBrowse ON during use: ${formatDuration(coverage.protectedMillis)} (${coverage.percent}% of phone use)"
-        } else {
-            "SafeBrowse ON time not calculated"
-        }
-        val midnight = today.plusDays(1).atStartOfDay(ZoneId.systemDefault())
-            .toInstant().toEpochMilli()
-        val remaining = (midnight - System.currentTimeMillis()).coerceAtLeast(0L)
-        val hoursLeft = remaining / 3_600_000L
-        val minutesLeft = (remaining % 3_600_000L) / 60_000L
-        val countdown = "${hoursLeft}h ${minutesLeft}m to midnight"
-
-        val nawafilDay = if (LocalTime.now().isBefore(LocalTime.of(2, 0))) {
-            today.minusDays(1)
-        } else {
-            today
-        }
-        fun salatMark(key: String): String =
-            if (database.getCompletionTime(nawafilDay.toString(), key) != null) "✓" else "○"
-        val nawafilSummary =
-            "Hajat ${salatMark("hajat")}  •  Shukar ${salatMark("shukar")}  •  Tawbah ${salatMark("tawbah")}"
-        val notificationText = "${warningCount} warnings • ${coverageText} • ${countdown}"
-        val expandedText = "Protection is ON\n$notificationText\n$nawafilSummary"
-
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .setColor(NOTIFICATION_COLOR)
-            .setColorized(true)
-            .setContentTitle("SafeBrowse • Protection is ON")
-            .setContentText(notificationText)
-            .setStyle(Notification.BigTextStyle().bigText(expandedText))
+            .setContentTitle("Protection is ON")
             .setContentIntent(openIntent)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             .setCategory(Notification.CATEGORY_SERVICE)
-            .addAction(
-                Notification.Action.Builder(
-                    android.R.drawable.ic_media_pause,
-                    "Turn off",
-                    stopPending
-                ).build()
-            )
             .build()
-    }
-
-    private fun formatDuration(milliseconds: Long): String {
-        val totalMinutes = milliseconds.coerceAtLeast(0L) / 60_000L
-        val hours = totalMinutes / 60L
-        val minutes = totalMinutes % 60L
-        return if (hours > 0L) "${hours}h ${minutes}m" else "${minutes}m"
     }
 
     private fun updateProtectionNotification() {
@@ -565,16 +476,6 @@ class ScreenCaptureService : Service() {
                 ).apply {
                     description = "Shows whether SafeBrowse protection is on."
                     setShowBadge(false)
-                }
-            )
-            manager.createNotificationChannel(
-                NotificationChannel(
-                    ALERT_CHANNEL_ID,
-                    "SafeBrowse alerts",
-                    NotificationManager.IMPORTANCE_HIGH
-                ).apply {
-                    description = "Notifies you when the local detector flags potential content."
-                    enableVibration(true)
                 }
             )
         }
