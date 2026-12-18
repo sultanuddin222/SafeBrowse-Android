@@ -4,14 +4,14 @@ SafeBrowse is an on-device content-awareness prototype for Android.
 
 ## User experience
 
-The app has three bottom-navigation pages: Home, Nafil Tracker, and Settings. Home contains only the protection status and the prominent ON/OFF control. Alert, sensitivity, warning-message, prayer-location, and Usage Access options are grouped in Settings. The persistent Android notification displays only "SafeBrowse — Protection is ON"; it does not expose scan counts or classifier percentages.
+The app has three bottom-navigation pages: Home, Nafil Tracker, and Settings. Home contains only the protection status and the prominent ON/OFF control. Alert, sensitivity, warning-message, prayer-location, and Usage Access options are grouped in Settings. The Android notification tray shows only "Protection is ON" while screen protection is active and "Protection is OFF" when stopped. It does not show detection warnings, protection-duration totals, percentages, or a midnight countdown.
 
 Two alert modes are available:
 
-- **Notification only:** a local notification when potential explicit content is detected.
+- **Status and prayer reminders only:** detection warnings are not posted to the notification tray.
 - **5-second warning popup:** a full-screen warning overlay with a five-second wait and an OK button.
 
-The popup requires the user to grant Android's Display over other apps permission. If permission is unavailable, SafeBrowse falls back to a notification.
+The popup requires the user to grant Android's Display over other apps permission. Prayer reminders are separate and appear only while the corresponding prayer window is open and that prayer has not been marked complete.
 
 ## Detection and sensitivity
 
@@ -26,11 +26,11 @@ All frame conversion, object detection, crop classification, and temporal voting
 
 ## Nafil tracker
 
-The tracker day runs from Fajr until the next Fajr. Salat ul Hajat is a required daily check-off and is available after Fajr until Isha. The dropdown offers one optional night prayer: Salat ul Tauba or Salat ul Shukar, available after Isha until midnight; only one can count per tracker day. Tahajjud is tracked separately and is available after Isha until the start of Fajr. The tracker shows a month-by-month calendar; selecting a date displays the three prayer check-offs and the SafeBrowse activity summary for that Fajr-to-Fajr day. Prayer windows display the actual Fajr and Isha times loaded for the selected city. Completion history and SafeBrowse usage summaries remain stored locally on the phone; legacy Tawbah and Shukar records are retained and mapped into the updated tracker where possible.
+The tracker day runs from Fajr until the next Fajr. Salat ul Hajat is a required daily check-off and is available after Fajr until the next Fajr. The dropdown offers one optional night prayer: Salat ul Tauba or Salat ul Shukar, available after Isha until midnight; only one can count per tracker day. Tahajjud is tracked separately and is available after Isha until the start of Fajr. The notification tray shows a Hajat reminder while the Fajr-to-Fajr window is open and Hajat is not recorded, a Tauba/Shukar reminder from Isha until midnight when neither is recorded, and a Tahajjud reminder from Isha until Fajr when Tahajjud is not recorded. These reminders are refreshed periodically, work when the main screen is closed after prayer times have been cached, and are restored after a device restart. The tracker shows a month-by-month calendar; selecting a date displays the three prayer check-offs and the SafeBrowse activity summary for that Fajr-to-Fajr day. Prayer windows display the actual Fajr and Isha times loaded for the selected city. Completion history and SafeBrowse usage summaries remain stored locally on the phone; legacy Tawbah and Shukar records are retained and mapped into the updated tracker where possible.
 
 ## Turning protection off
 
-Use the prominent in-app toggle or the Turn off action in the persistent notification. Pressing Android Back from SafeBrowse also requests a clean stop. Removing SafeBrowse from the Recents task list requests a stop through the service's onTaskRemoved callback. Pressing Home only backgrounds the app; the foreground protection service continues running by design.
+Use the prominent in-app toggle to turn protection off. The status notification itself has no action buttons. Pressing Android Back from SafeBrowse also requests a clean stop. Removing SafeBrowse from the Recents task list requests a stop through the service's onTaskRemoved callback. Pressing Home only backgrounds the app; the foreground protection service continues running by design.
 
 Shutdown is serialized on the inference worker so the TensorFlow Lite interpreter is not closed while a frame is being classified.
 
