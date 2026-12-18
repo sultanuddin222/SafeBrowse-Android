@@ -81,6 +81,7 @@ class ScreenCaptureService : Service() {
         /** Keep an OFF state visible after the foreground capture service stops. */
         fun showProtectionOffNotification(context: Context) {
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.cancel(LEGACY_ALERT_NOTIFICATION_ID)
             if (Build.VERSION.SDK_INT >= 26) {
                 manager.createNotificationChannel(
                     NotificationChannel(
