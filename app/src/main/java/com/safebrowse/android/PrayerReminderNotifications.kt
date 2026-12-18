@@ -37,6 +37,55 @@ internal object PrayerReminderNotifications {
         if (scheduleNext) scheduleNextRefresh(context)
     }
 
+    /**
+     * Keep today's and tomorrow's timings cached so the alarm receiver can
+     * continue evaluating prayer windows without requiring the UI to be open.
+     */
+    fun ensurePrayerTimesCached(context: Context) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val city = prefs.getString("prayer_city", "Karachi").orEmpty()
+        val country = prefs.getString("prayer_country", "Pakistan").orEmpty()
+        if (city.isBlank() || country.isBlank()) return
+
+        val today = LocalDate.now()
+        var todayTimes = readPrayerTimes(context, today)
+        if (todayTimes == null) {
+            todayTimes = try {
+                PrayerTimesRepository.fetch(city, country, today)
+            } catch (_: Exception) {
+                return
+            }
+            storePrayerTimes(prefs, today, todayTimes, legacyCurrentDate = true)
+        }
+
+        val tomorrow = today.plusDays(1)
+        if (readPrayerTimes(context, tomorrow) == null) {
+            try {
+                val tomorrowTimes = PrayerTimesRepository.fetch(city, country, tomorrow)
+                storePrayerTimes(prefs, tomorrow, tomorrowTimes, legacyCurrentDate = false)
+            } catch (_: Exception) {
+                // The next alarm or a later app open can try again.
+            }
+        }
+    }
+
+    private fun storePrayerTimes(
+        prefs: android.content.SharedPreferences,
+        date: LocalDate,
+        times: PrayerTimes,
+        legacyCurrentDate: Boolean
+    ) {
+        val editor = prefs.edit()
+            .putString("prayer_fajr_${date}", times.fajr.toString())
+            .putString("prayer_isha_${date}", times.isha.toString())
+        if (legacyCurrentDate) {
+            editor.putString(KEY_PRAYER_DATE, date.toString())
+                .putString(KEY_PRAYER_FAJR, times.fajr.toString())
+                .putString(KEY_PRAYER_ISHA, times.isha.toString())
+        }
+        editor.apply()
+    }
+
     private fun updatePrayerNotifications(context: Context) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val today = LocalDate.now()
@@ -198,10 +247,18 @@ internal object PrayerReminderNotifications {
 /** Inexact alarm receiver: re-checks prayer windows without keeping an app process alive. */
 class PrayerReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        // Also correct a stale ON status if Android restarted this receiver
-        // after the non-sticky screen-capture service process was killed.
-        ScreenCaptureService.syncProtectionStatus(context)
-        PrayerReminderNotifications.refresh(context, scheduleNext = true)
+        val pending = goAsync()
+        Thread {
+            try {
+                PrayerReminderNotifications.ensurePrayerTimesCached(context)
+                // Also correct a stale ON status if Android restarted this receiver
+                // after the non-sticky screen-capture service process was killed.
+                ScreenCaptureService.syncProtectionStatus(context)
+                PrayerReminderNotifications.refresh(context, scheduleNext = true)
+            } finally {
+                pending.finish()
+            }
+        }.start()
     }
 }
 
@@ -218,7 +275,16 @@ class PrayerReminderBootReceiver : BroadcastReceiver() {
                 .apply()
             TrackerDatabase.get(context).recordProtectionState(false)
             ScreenCaptureService.showProtectionOffNotification(context)
-            PrayerReminderNotifications.refresh(context, scheduleNext = true)
+
+            val pending = goAsync()
+            Thread {
+                try {
+                    PrayerReminderNotifications.ensurePrayerTimesCached(context)
+                    PrayerReminderNotifications.refresh(context, scheduleNext = true)
+                } finally {
+                    pending.finish()
+                }
+            }.start()
         }
     }
 }
