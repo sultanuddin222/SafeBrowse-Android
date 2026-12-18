@@ -48,14 +48,13 @@ internal object PrayerReminderNotifications {
         if (city.isBlank() || country.isBlank()) return
 
         val today = LocalDate.now()
-        var todayTimes = readPrayerTimes(context, today)
-        if (todayTimes == null) {
-            todayTimes = try {
+        if (readPrayerTimes(context, today) == null) {
+            val fetchedToday = try {
                 PrayerTimesRepository.fetch(city, country, today)
             } catch (_: Exception) {
                 return
             }
-            storePrayerTimes(prefs, today, todayTimes, legacyCurrentDate = true)
+            storePrayerTimes(prefs, today, fetchedToday, legacyCurrentDate = true)
         }
 
         val tomorrow = today.plusDays(1)
