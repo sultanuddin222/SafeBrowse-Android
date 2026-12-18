@@ -160,6 +160,12 @@ class MainActivity : Activity() {
         }
         buildScreen()
         refreshProtectionUi()
+        if (!getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_CAPTURE_ACTIVE, false)
+        ) {
+            ScreenCaptureService.showProtectionOffNotification(this)
+        }
+        PrayerReminderNotifications.refresh(this, scheduleNext = true)
         loadPrayerTimesIfNeeded()
         refreshTrackerUi()
     }
@@ -169,6 +175,12 @@ class MainActivity : Activity() {
         if (::toggleButton.isInitialized) {
             refreshProtectionUi()
             refreshSettingsUi()
+            if (!getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getBoolean(KEY_CAPTURE_ACTIVE, false)
+            ) {
+                ScreenCaptureService.showProtectionOffNotification(this)
+            }
+            PrayerReminderNotifications.refresh(this, scheduleNext = false)
             loadPrayerTimesIfNeeded()
             refreshTrackerUi()
             mainHandler.removeCallbacks(refreshRunnable)
@@ -551,7 +563,7 @@ class MainActivity : Activity() {
         modeGroup = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
         val notificationOption = RadioButton(this).apply {
             id = View.generateViewId()
-            text = "Notification only"
+            text = "Status and prayer reminders only"
             textSize = 15f
             setTextColor(TEXT_DARK)
             setPadding(0, dp(8), 0, dp(8))
@@ -567,6 +579,10 @@ class MainActivity : Activity() {
         }
         modeGroup.addView(notificationOption)
         modeGroup.addView(popupOption)
+        alertCard.addView(label(
+            "The notification tray shows only Protection ON/OFF and prayer reminders. Content-detection warnings are not posted there; the popup option still shows an on-screen warning.",
+            12f, TEXT_MUTED
+        ).apply { setPadding(dp(2), dp(4), dp(2), dp(10)) }, matchWrap())
         modeGroup.setOnCheckedChangeListener { group, checkedId ->
             val chosen = group.findViewById<RadioButton>(checkedId)?.tag as? String
             if (chosen != null) {
@@ -805,8 +821,12 @@ class MainActivity : Activity() {
         val cachedCountry = prefs.getString(KEY_PRAYER_COUNTRY, "")
         val times = getCachedPrayerTimes(LocalDate.now())
 
-        if (times != null && cachedDate == date && cachedCity == city && cachedCountry == country) {
+        val tomorrowTimes = getCachedPrayerTimes(LocalDate.now().plusDays(1))
+        if (times != null && tomorrowTimes != null &&
+            cachedDate == date && cachedCity == city && cachedCountry == country
+        ) {
             renderPrayerTimes(times)
+            PrayerReminderNotifications.refresh(this, scheduleNext = false)
             return
         }
         fetchPrayerTimes(city, country)
@@ -819,11 +839,16 @@ class MainActivity : Activity() {
             prayerLocationStatus.text = "Please enter both a city and a country."
             return
         }
-        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
+        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val editor = prefs.edit()
             .putString(KEY_PRAYER_CITY, city)
             .putString(KEY_PRAYER_COUNTRY, country)
-            .apply()
+        for (key in prefs.all.keys) {
+            if (key.startsWith("prayer_fajr_") || key.startsWith("prayer_isha_")) {
+                editor.remove(key)
+            }
+        }
+        editor.apply()
         fetchPrayerTimes(city, country)
     }
 
@@ -835,19 +860,31 @@ class MainActivity : Activity() {
             try {
                 val date = LocalDate.now()
                 val times = PrayerTimesRepository.fetch(city, country, date)
-                getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                    .edit()
+                val tomorrow = try {
+                    PrayerTimesRepository.fetch(city, country, date.plusDays(1))
+                } catch (_: Exception) {
+                    null
+                }
+                val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val editor = prefs.edit()
                     .putString(KEY_PRAYER_DATE, date.toString())
                     .putString(KEY_PRAYER_CITY, city)
                     .putString(KEY_PRAYER_COUNTRY, country)
                     .putString(KEY_PRAYER_FAJR, times.fajr.toString())
                     .putString(KEY_PRAYER_ISHA, times.isha.toString())
-                    .apply()
+                    .putString("prayer_fajr_${date}", times.fajr.toString())
+                    .putString("prayer_isha_${date}", times.isha.toString())
+                if (tomorrow != null) {
+                    editor.putString("prayer_fajr_${date.plusDays(1)}", tomorrow.fajr.toString())
+                    editor.putString("prayer_isha_${date.plusDays(1)}", tomorrow.isha.toString())
+                }
+                editor.apply()
                 mainHandler.post {
                     if (isFinishing || !::prayerTimesText.isInitialized) return@post
                     renderPrayerTimes(times)
                     prayerLocationStatus.text =
                         "Times loaded for $city, $country. Check against your local mosque timetable."
+                    PrayerReminderNotifications.refresh(this, scheduleNext = false)
                     refreshTrackerUi()
                 }
             } catch (e: Exception) {
@@ -867,7 +904,17 @@ class MainActivity : Activity() {
 
     private fun getCachedPrayerTimes(date: LocalDate): PrayerTimes? {
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        if (prefs.getString(KEY_PRAYER_DATE, "") != date.toString()) return null
+        val dateKey = date.toString()
+        val datedFajr = prefs.getString("prayer_fajr_$dateKey", null)
+        val datedIsha = prefs.getString("prayer_isha_$dateKey", null)
+        if (datedFajr != null && datedIsha != null) {
+            return try {
+                PrayerTimes(LocalTime.parse(datedFajr), LocalTime.parse(datedIsha))
+            } catch (_: Exception) {
+                null
+            }
+        }
+        if (prefs.getString(KEY_PRAYER_DATE, "") != dateKey) return null
         return try {
             val fajr = prefs.getString(KEY_PRAYER_FAJR, null) ?: return null
             val isha = prefs.getString(KEY_PRAYER_ISHA, null) ?: return null
@@ -986,6 +1033,7 @@ class MainActivity : Activity() {
         if (calendarMonth == null) calendarMonth = YearMonth.from(trackerDay)
         if (selectedHistoryDate == null) selectedHistoryDate = trackerDay
         refreshHistoryCalendar(database, trackerDay)
+        PrayerReminderNotifications.refresh(this, scheduleNext = false)
     }
 
     private fun refreshCoverageSnapshot(day: LocalDate) {
