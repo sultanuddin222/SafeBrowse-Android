@@ -60,12 +60,56 @@ internal class TrackerDatabase private constructor(context: Context) :
         }
     }
 
-    fun getCompletionCount(day: String): Int {
+    /** Returns the latest selected Salat ul Hajat/Shukar completion for this day. */
+    fun getDailyChoiceKey(day: String): String? {
         readableDatabase.rawQuery(
-            "SELECT COUNT(*) FROM nawafil WHERE day=?",
+            "SELECT salat_key FROM nawafil WHERE day=? AND salat_key IN ('hajat','shukar') " +
+                "ORDER BY completed_at DESC LIMIT 1",
             arrayOf(day)
         ).use { cursor ->
-            return if (cursor.moveToFirst()) cursor.getInt(0) else 0
+            return if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }
+
+    /** One of Hajat or Shukar counts as one daily choice, never two. */
+    fun getCompletionCount(day: String): Int {
+        val hasChoice = getDailyChoiceKey(day) != null
+        val hasTahajjud = getCompletionTime(day, "tahajjud") != null
+        return (if (hasChoice) 1 else 0) + (if (hasTahajjud) 1 else 0)
+    }
+
+    /**
+     * Enforces the mutually-exclusive daily choice while retaining the same
+     * underlying table so existing local tracker history is not lost.
+     */
+    fun setDailyChoiceCompleted(
+        day: String,
+        key: String,
+        completed: Boolean,
+        atMillis: Long = System.currentTimeMillis()
+    ) {
+        require(key == "hajat" || key == "shukar") { "Unsupported daily Nafil choice." }
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            if (completed) {
+                db.delete(
+                    "nawafil",
+                    "day=? AND salat_key IN ('hajat','shukar')",
+                    arrayOf(day)
+                )
+                val values = ContentValues().apply {
+                    put("day", day)
+                    put("salat_key", key)
+                    put("completed_at", atMillis)
+                }
+                db.insertOrThrow("nawafil", null, values)
+            } else {
+                db.delete("nawafil", "day=? AND salat_key=?", arrayOf(day, key))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
         }
     }
 

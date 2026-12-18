@@ -4,7 +4,7 @@ SafeBrowse is an on-device content-awareness prototype for Android.
 
 ## User experience
 
-The home screen uses a single prominent protection toggle. The persistent Android notification displays only "SafeBrowse — Protection is ON"; it does not expose scan counts or classifier percentages.
+The app has three bottom-navigation pages: Home, Nafil Tracker, and Settings. Home contains only the protection status and the prominent ON/OFF control. Alert, sensitivity, warning-message, prayer-location, and Usage Access options are grouped in Settings. The persistent Android notification displays only "SafeBrowse — Protection is ON"; it does not expose scan counts or classifier percentages.
 
 Two alert modes are available:
 
@@ -23,6 +23,10 @@ The app captures the screen only after the user grants Android MediaProjection c
 The sensitivity setting (50%–99%, default 90%) applies to the second-stage classifier score. Usually, matching results in two of the latest three sampled frames are required. A very strong match from both models can trigger immediately. A small in-memory screen-change signature selects a faster sampling interval (about 0.85 seconds) while content is changing and a slower interval (about 2.2 seconds) when it is stable.
 
 All frame conversion, object detection, crop classification, and temporal voting run locally. Captured bitmaps and crops are recycled after inference. SafeBrowse does not save or upload screen frames, detector boxes, app names, URLs, OCR text, or browsing history. The only persistent detection record is the daily warning count.
+
+## Nafil tracker
+
+The tracker day runs from Fajr until the next Fajr. Each tracker day has one daily Nafil choice: Salat ul Hajat or Salat ul Shukar, selected from a dropdown and counted as one completion. Tahajjud is tracked separately and is available after Isha until the next day's Fajr. Completion history and the SafeBrowse usage summaries remain stored locally on the phone. Older Salat ul Tawbah records are retained in the local database for data preservation but are no longer shown or counted in the tracker.
 
 ## Turning protection off
 

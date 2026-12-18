@@ -23,12 +23,16 @@ import android.view.View
 import android.view.ViewGroup
 import android.content.res.ColorStateList
 import android.widget.Button
+import android.widget.ArrayAdapter
+import android.widget.AdapterView
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.SeekBar
+import android.widget.Spinner
 import android.widget.ScrollView
 import android.widget.TextView
 import java.time.Duration
@@ -55,6 +59,8 @@ class MainActivity : Activity() {
         private const val KEY_PRAYER_DATE = "prayer_date"
         private const val KEY_PRAYER_FAJR = "prayer_fajr"
         private const val KEY_PRAYER_ISHA = "prayer_isha"
+        private const val KEY_SELECTED_CHOICE_DATE = "nafil_choice_date"
+        private const val KEY_SELECTED_CHOICE = "nafil_choice"
         private const val MODE_NOTIFICATION = "notification"
         private const val MODE_POPUP = "popup"
         private const val DEFAULT_THRESHOLD = 90
@@ -67,6 +73,9 @@ class MainActivity : Activity() {
         private const val TEXT_MUTED = 0xFF6F6A7C.toInt()
         private const val SURFACE = 0xFFFFFFFF.toInt()
         private const val BACKGROUND = 0xFFF5F4F9.toInt()
+        private const val PAGE_HOME = 0
+        private const val PAGE_NAFIL = 1
+        private const val PAGE_SETTINGS = 2
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -92,9 +101,17 @@ class MainActivity : Activity() {
     private lateinit var warningCountText: TextView
     private lateinit var coverageText: TextView
     private lateinit var historyContainer: LinearLayout
-    private lateinit var hajatCheckBox: CheckBox
-    private lateinit var shukarCheckBox: CheckBox
-    private lateinit var tawbahCheckBox: CheckBox
+    private lateinit var choiceSpinner: Spinner
+    private lateinit var choiceCheckBox: CheckBox
+    private lateinit var tahajjudCheckBox: CheckBox
+    private lateinit var pageHost: FrameLayout
+    private lateinit var homePageView: View
+    private lateinit var nafilPageView: View
+    private lateinit var settingsPageView: View
+    private lateinit var homeNavButton: TextView
+    private lateinit var nafilNavButton: TextView
+    private lateinit var settingsNavButton: TextView
+    private var currentPage = PAGE_HOME
 
     private val trackerExecutor = Executors.newSingleThreadExecutor()
     private val prayerExecutor = Executors.newSingleThreadExecutor()
@@ -159,8 +176,12 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
-    @Deprecated("Back exits SafeBrowse and stops its protection service.")
+    @Deprecated("Back navigation returns to Home; Back from Home stops protection.")
     override fun onBackPressed() {
+        if (currentPage != PAGE_HOME) {
+            showPage(PAGE_HOME)
+            return
+        }
         requestStopProtection()
         finish()
         super.onBackPressed()
@@ -172,13 +193,58 @@ class MainActivity : Activity() {
             setBackgroundColor(BACKGROUND)
         }
 
+        pageHost = FrameLayout(this)
+        homePageView = buildHomePage()
+        nafilPageView = buildNafilPage()
+        settingsPageView = buildSettingsPage()
+
+        pageHost.addView(homePageView, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+        pageHost.addView(nafilPageView, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+        pageHost.addView(settingsPageView, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+        root.addView(pageHost, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+        ))
+
+        val bottomNav = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(SURFACE)
+            elevation = dp(8).toFloat()
+            setPadding(dp(8), dp(7), dp(8), dp(7))
+        }
+        homeNavButton = createNavButton("⌂\nHome", PAGE_HOME)
+        nafilNavButton = createNavButton("☾\nNafil Tracker", PAGE_NAFIL)
+        settingsNavButton = createNavButton("⚙\nSettings", PAGE_SETTINGS)
+        bottomNav.addView(homeNavButton, LinearLayout.LayoutParams(0, dp(54), 1f))
+        bottomNav.addView(nafilNavButton, LinearLayout.LayoutParams(0, dp(54), 1f))
+        bottomNav.addView(settingsNavButton, LinearLayout.LayoutParams(0, dp(54), 1f))
+        root.addView(bottomNav, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(68)
+        ))
+
+        setContentView(root)
+        showPage(PAGE_HOME)
+        refreshSettingsUi()
+    }
+
+    private fun buildHomePage(): View {
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             clipToPadding = false
         }
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(24), dp(22), dp(28))
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(24), dp(34), dp(24), dp(32))
         }
 
         val brand = TextView(this).apply {
@@ -186,26 +252,29 @@ class MainActivity : Activity() {
             textSize = 30f
             setTextColor(PURPLE)
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            gravity = Gravity.CENTER
         }
         page.addView(brand, matchWrap())
-
         page.addView(label(
-            "Private, on-device protection for the content on your screen.",
+            "Private, on-device protection",
             14f, TEXT_MUTED
-        ).apply { setPadding(0, dp(4), 0, dp(20)) }, matchWrap())
+        ).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(5), 0, dp(26))
+        }, matchWrap())
 
         val statusCard = card().apply {
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(22), dp(22), dp(22), dp(20))
+            setPadding(dp(22), dp(30), dp(22), dp(26))
         }
 
         stateDot = TextView(this).apply {
             text = "●"
-            textSize = 38f
+            textSize = 42f
             gravity = Gravity.CENTER
             setTextColor(TEXT_MUTED)
         }
-        statusCard.addView(stateDot, LinearLayout.LayoutParams(dp(68), dp(58)))
+        statusCard.addView(stateDot, LinearLayout.LayoutParams(dp(72), dp(64)))
 
         stateTitle = TextView(this).apply {
             text = "Protection is OFF"
@@ -213,7 +282,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setTextColor(TEXT_DARK)
             typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, dp(10), 0, dp(5))
+            setPadding(0, dp(12), 0, dp(7))
         }
         statusCard.addView(stateTitle, matchWrap())
 
@@ -229,21 +298,194 @@ class MainActivity : Activity() {
             textSize = 17f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
-            minimumHeight = dp(64)
+            minimumHeight = dp(66)
             setPadding(dp(18), dp(12), dp(18), dp(12))
             setOnClickListener { onProtectionButtonPressed() }
         }
         statusCard.addView(toggleButton, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, dp(66)
-        ).apply { topMargin = dp(22) })
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(68)
+        ).apply { topMargin = dp(24) })
 
-        page.addView(statusCard, cardParams())
+        page.addView(statusCard, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+        scroll.addView(page)
+        return scroll
+    }
 
-        page.addView(sectionTitle("How should SafeBrowse alert you?"))
-        modeGroup = RadioGroup(this).apply {
-            orientation = RadioGroup.VERTICAL
+    private fun buildNafilPage(): View {
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            clipToPadding = false
+        }
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(24), dp(20), dp(28))
         }
 
+        page.addView(label("Nafil Tracker", 27f, PURPLE).apply {
+            typeface = Typeface.DEFAULT_BOLD
+        }, matchWrap())
+        page.addView(label(
+            "Track one daily choice and Tahajjud. Your tracker day runs from Fajr to the next Fajr.",
+            13f, TEXT_MUTED
+        ).apply { setPadding(0, dp(5), 0, dp(18)) }, matchWrap())
+
+        val trackerCard = card()
+        trackerDayText = label("Nafil day", 15f, TEXT_DARK).apply {
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, 0, 0, dp(5))
+        }
+        trackerCard.addView(trackerDayText, matchWrap())
+
+        dayEndText = label("Daily tracker day runs from Fajr to next Fajr.", 13f, PURPLE).apply {
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, 0, 0, dp(12))
+        }
+        trackerCard.addView(dayEndText, matchWrap())
+
+        prayerTimesText = label("Today's Fajr and Isha times have not been loaded yet.", 13f, TEXT_DARK)
+        trackerCard.addView(prayerTimesText, matchWrap())
+
+        val choiceHeading = label("Choose one daily Nafil", 16f, TEXT_DARK).apply {
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, dp(20), 0, dp(4))
+        }
+        trackerCard.addView(choiceHeading, matchWrap())
+        trackerCard.addView(label(
+            "Select either Salat ul Hajat or Salat ul Shukar. Only one choice is counted for each tracker day.",
+            12f, TEXT_MUTED
+        ).apply { setPadding(0, 0, 0, dp(8)) }, matchWrap())
+
+        choiceSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_item,
+                listOf("Salat ul Hajat  •  نمازِ حاجت", "Salat ul Shukar  •  نمازِ شکر")
+            ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+        }
+        choiceSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+            override fun onItemSelected(
+                parent: AdapterView<*>?,
+                view: View?,
+                position: Int,
+                id: Long
+            ) {
+                val key = if (position == 1) "shukar" else "hajat"
+                getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_SELECTED_CHOICE_DATE, activeNawafilDate().toString())
+                    .putString(KEY_SELECTED_CHOICE, key)
+                    .apply()
+                refreshDailyChoiceControl()
+            }
+        }
+        trackerCard.addView(choiceSpinner, matchWrap())
+
+        choiceCheckBox = CheckBox(this).apply {
+            text = "I completed the selected Nafil"
+            textSize = 15f
+            setTextColor(TEXT_DARK)
+            setPadding(0, dp(10), 0, dp(5))
+            buttonTintList = ColorStateList.valueOf(PURPLE)
+            setOnClickListener {
+                val day = activeNawafilDate()
+                val key = selectedChoiceKey()
+                val completed = isChecked
+                if (!isDailyChoiceAvailable(day) && completed) {
+                    refreshTrackerUi()
+                    return@setOnClickListener
+                }
+                TrackerDatabase.get(this@MainActivity)
+                    .setDailyChoiceCompleted(day.toString(), key, completed)
+                refreshTrackerUi()
+            }
+        }
+        trackerCard.addView(choiceCheckBox, matchWrap())
+
+        val tahajjudHeading = label("Tahajjud", 16f, TEXT_DARK).apply {
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, dp(18), 0, dp(4))
+        }
+        trackerCard.addView(tahajjudHeading, matchWrap())
+        trackerCard.addView(label(
+            "Available after Isha until the next day's Fajr.",
+            12f, TEXT_MUTED
+        ).apply { setPadding(0, 0, 0, dp(4)) }, matchWrap())
+
+        tahajjudCheckBox = CheckBox(this).apply {
+            text = "I prayed Tahajjud  •  تہجد"
+            textSize = 15f
+            setTextColor(TEXT_DARK)
+            setPadding(0, dp(5), 0, dp(8))
+            buttonTintList = ColorStateList.valueOf(PURPLE)
+            setOnClickListener {
+                val day = activeNawafilDate()
+                val completed = isChecked
+                if (!isTahajjudAvailable(day) && completed) {
+                    refreshTrackerUi()
+                    return@setOnClickListener
+                }
+                TrackerDatabase.get(this@MainActivity)
+                    .setCompleted(day.toString(), "tahajjud", completed)
+                refreshTrackerUi()
+            }
+        }
+        trackerCard.addView(tahajjudCheckBox, matchWrap())
+
+        val statsHeading = label("Today's SafeBrowse activity", 13f, TEXT_DARK).apply {
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, dp(18), 0, dp(5))
+        }
+        trackerCard.addView(statsHeading, matchWrap())
+        warningCountText = label("Content warnings today: 0", 14f, TEXT_DARK)
+        trackerCard.addView(warningCountText, matchWrap())
+        coverageText = label(
+            "SafeBrowse ON during phone use: not calculated.\nSafeBrowse ON percentage: not calculated.",
+            14f, TEXT_DARK
+        ).apply { setPadding(0, dp(5), 0, 0) }
+        trackerCard.addView(coverageText, matchWrap())
+        trackerCard.addView(label(
+            "Usage Access can be enabled from Settings to calculate SafeBrowse ON time and percentage.",
+            12f, TEXT_MUTED
+        ).apply { setPadding(0, dp(4), 0, 0) }, matchWrap())
+
+        val historyHeading = label("Recent daily history", 14f, TEXT_DARK).apply {
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, dp(20), 0, dp(7))
+        }
+        trackerCard.addView(historyHeading, matchWrap())
+        historyContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        trackerCard.addView(historyContainer, matchWrap())
+
+        page.addView(trackerCard, cardParams())
+        scroll.addView(page)
+        return scroll
+    }
+
+    private fun buildSettingsPage(): View {
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            clipToPadding = false
+        }
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(24), dp(20), dp(28))
+        }
+        page.addView(label("Settings", 27f, PURPLE).apply {
+            typeface = Typeface.DEFAULT_BOLD
+        }, matchWrap())
+        page.addView(label(
+            "Configure SafeBrowse alerts, sensitivity, and tracker preferences.",
+            13f, TEXT_MUTED
+        ).apply { setPadding(0, dp(5), 0, dp(18)) }, matchWrap())
+
+        page.addView(sectionTitle("Alert method"))
+        modeGroup = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
         val notificationOption = RadioButton(this).apply {
             id = View.generateViewId()
             text = "Notification only"
@@ -269,9 +511,7 @@ class MainActivity : Activity() {
                     .edit().putString(KEY_ALERT_MODE, chosen).apply()
                 if (chosen == MODE_POPUP && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
                     !Settings.canDrawOverlays(this)
-                ) {
-                    openOverlaySettings()
-                }
+                ) openOverlaySettings()
                 refreshSettingsUi()
             }
         }
@@ -282,8 +522,9 @@ class MainActivity : Activity() {
             setPadding(dp(2), dp(8), dp(2), 0)
         }
         alertCard.addView(permissionText, matchWrap())
-        alertCard.addView(makeTextButton("Allow popup warnings") { openOverlaySettings() },
-            matchWrap())
+        alertCard.addView(makeTextButton("Allow popup warnings") {
+            openOverlaySettings()
+        }, matchWrap())
         page.addView(alertCard, cardParams())
 
         page.addView(sectionTitle("Detection sensitivity"))
@@ -292,7 +533,6 @@ class MainActivity : Activity() {
             typeface = Typeface.DEFAULT_BOLD
         }
         sensitivityCard.addView(thresholdText, matchWrap())
-
         thresholdSeekBar = SeekBar(this).apply {
             max = 49
             progress = DEFAULT_THRESHOLD - 50
@@ -311,12 +551,12 @@ class MainActivity : Activity() {
         }
         sensitivityCard.addView(thresholdSeekBar, matchWrap())
         sensitivityCard.addView(label(
-            "SafeBrowse first locates possible explicit regions, then checks each crop with a second on-device image classifier. Usually, matching results in 2 of 3 sampled frames are needed; one very strong match can alert immediately. Scanning speeds up when the screen changes and slows down when it stays still.",
+            "Lower values make the detector more sensitive and may increase false alerts. SafeBrowse checks the full screen first, then uses localized detection as an extra check. Matching results in 2 of 3 sampled frames usually trigger a warning.",
             12f, TEXT_MUTED
         ).apply { setPadding(0, dp(4), 0, 0) }, matchWrap())
         page.addView(sensitivityCard, cardParams())
 
-        page.addView(sectionTitle("Your warning message"))
+        page.addView(sectionTitle("Warning message"))
         val messageCard = card()
         warningEditText = EditText(this).apply {
             minLines = 2
@@ -339,66 +579,13 @@ class MainActivity : Activity() {
                 .putString(KEY_CUSTOM_WARNING_MESSAGE, value.take(240))
                 .apply()
             warningEditText.clearFocus()
-            stateDescription.text = "Your warning message has been saved."
+            permissionText.text = "Your warning message has been saved."
         }, matchWrap())
         page.addView(messageCard, cardParams())
 
-        buildTrackerCard(page)
-
-        page.addView(label(
-            "Privacy: screen frames are processed on this device and discarded. SafeBrowse does not save screenshots, app names, URLs, or browsing history. The daily tracker stores prayer check-offs, warning counts, and protection-coverage summaries locally on this phone. Prayer-time lookups send only the selected city and country to the prayer-time service.",
-            12f, TEXT_MUTED
-        ).apply { setPadding(dp(2), dp(14), dp(2), 0) }, matchWrap())
-
-        scroll.addView(page)
-        root.addView(scroll, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
-        ))
-        setContentView(root)
-        refreshSettingsUi()
-    }
-
-
-    private fun buildTrackerCard(page: LinearLayout) {
-        page.addView(sectionTitle("Nawafil & Daily Progress"))
-        val trackerCard = card()
-
-        trackerDayText = label("Prayer day", 14f, TEXT_DARK).apply {
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, 0, 0, dp(5))
-        }
-        trackerCard.addView(trackerDayText, matchWrap())
-
-        dayEndText = label("Day ends at midnight", 13f, PURPLE).apply {
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, 0, 0, dp(12))
-        }
-        trackerCard.addView(dayEndText, matchWrap())
-
-        hajatCheckBox = createNawafilCheckBox("Salat ul Hajat  •  نمازِ حاجت", "hajat")
-        shukarCheckBox = createNawafilCheckBox("Salat ul Shukar  •  نمازِ شکر", "shukar")
-        tawbahCheckBox = createNawafilCheckBox("Salat ul Tawbah  •  نمازِ توبہ", "tawbah")
-
-        trackerCard.addView(hajatCheckBox, matchWrap())
-        trackerCard.addView(label("Available from Fajr until Isha.", 12f, TEXT_MUTED)
-            .apply { setPadding(dp(34), 0, 0, dp(5)) }, matchWrap())
-        trackerCard.addView(shukarCheckBox, matchWrap())
-        trackerCard.addView(label("Available after Isha until 2:00 AM.", 12f, TEXT_MUTED)
-            .apply { setPadding(dp(34), 0, 0, dp(5)) }, matchWrap())
-        trackerCard.addView(tawbahCheckBox, matchWrap())
-        trackerCard.addView(label("Available after Isha until 2:00 AM.", 12f, TEXT_MUTED)
-            .apply { setPadding(dp(34), 0, 0, dp(10)) }, matchWrap())
-
-        prayerTimesText = label("Fajr and Isha times have not been loaded yet.", 13f, TEXT_DARK)
-        trackerCard.addView(prayerTimesText, matchWrap())
-
-        val locationHeading = label("Prayer-time location", 13f, TEXT_DARK).apply {
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, dp(14), 0, dp(4))
-        }
-        trackerCard.addView(locationHeading, matchWrap())
-
+        page.addView(sectionTitle("Prayer-time location"))
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val locationCard = card()
         countryEditText = EditText(this).apply {
             textSize = 14f
             setSingleLine(true)
@@ -406,8 +593,7 @@ class MainActivity : Activity() {
             setText(prefs.getString(KEY_PRAYER_COUNTRY, "Pakistan"))
             setPadding(dp(12), dp(8), dp(12), dp(8))
         }
-        trackerCard.addView(countryEditText, matchWrap())
-
+        locationCard.addView(countryEditText, matchWrap())
         cityEditText = EditText(this).apply {
             textSize = 14f
             setSingleLine(true)
@@ -415,96 +601,115 @@ class MainActivity : Activity() {
             setText(prefs.getString(KEY_PRAYER_CITY, "Karachi"))
             setPadding(dp(12), dp(8), dp(12), dp(8))
         }
-        trackerCard.addView(cityEditText, matchWrap())
-
-        trackerCard.addView(makeTextButton("Save location & refresh prayer times") {
+        locationCard.addView(cityEditText, matchWrap())
+        locationCard.addView(makeTextButton("Save location & refresh prayer times") {
             savePrayerLocationAndRefresh()
         }, matchWrap())
-
         prayerLocationStatus = label(
             "Prayer times use the selected city. Local mosque timetables may differ slightly.",
             11f, TEXT_MUTED
         ).apply { setPadding(0, dp(4), 0, 0) }
-        trackerCard.addView(prayerLocationStatus, matchWrap())
+        locationCard.addView(prayerLocationStatus, matchWrap())
+        page.addView(locationCard, cardParams())
 
-        val statsHeading = label("Today's SafeBrowse activity", 13f, TEXT_DARK).apply {
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, dp(16), 0, dp(5))
-        }
-        trackerCard.addView(statsHeading, matchWrap())
-
-        warningCountText = label("Content warnings today: 0", 14f, TEXT_DARK)
-        trackerCard.addView(warningCountText, matchWrap())
-
-        coverageText = label(
-            "SafeBrowse ON during phone use: not calculated.\nSafeBrowse ON percentage: not calculated.",
-            14f, TEXT_DARK
-        ).apply { setPadding(0, dp(5), 0, 0) }
-        trackerCard.addView(coverageText, matchWrap())
-
-        usageAccessText = label("", 12f, TEXT_MUTED).apply {
-            setPadding(0, dp(4), 0, 0)
-        }
-        trackerCard.addView(usageAccessText, matchWrap())
-        trackerCard.addView(makeTextButton("Allow Usage Access") {
+        page.addView(sectionTitle("Usage Access"))
+        val usageCard = card()
+        usageAccessText = label("", 12f, TEXT_MUTED)
+        usageCard.addView(usageAccessText, matchWrap())
+        usageCard.addView(makeTextButton("Open Usage Access settings") {
             openUsageAccessSettings()
         }, matchWrap())
+        page.addView(usageCard, cardParams())
 
-        val historyHeading = label("Recent daily history", 13f, TEXT_DARK).apply {
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, dp(18), 0, dp(6))
-        }
-        trackerCard.addView(historyHeading, matchWrap())
+        page.addView(label(
+            "Privacy: screen frames are processed on this device and discarded. SafeBrowse does not save screenshots, app names, URLs, or browsing history. Nafil check-offs and daily progress are stored locally. Prayer-time lookups send only the selected city and country to the prayer-time service.",
+            12f, TEXT_MUTED
+        ).apply { setPadding(dp(2), dp(10), dp(2), 0) }, matchWrap())
 
-        historyContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        trackerCard.addView(historyContainer, matchWrap())
-
-        page.addView(trackerCard, cardParams())
+        scroll.addView(page)
+        return scroll
     }
 
-    private fun createNawafilCheckBox(title: String, key: String): CheckBox =
-        CheckBox(this).apply {
+    private fun createNavButton(title: String, page: Int): TextView =
+        TextView(this).apply {
             text = title
-            textSize = 15f
-            setTextColor(TEXT_DARK)
-            setPadding(0, dp(5), 0, dp(5))
-            buttonTintList = ColorStateList.valueOf(PURPLE)
-            setOnClickListener {
-                val day = activeNawafilDate()
-                if (!isNawafilAvailable(key, day)) {
-                    refreshTrackerUi()
-                    return@setOnClickListener
-                }
-                TrackerDatabase.get(this@MainActivity)
-                    .setCompleted(day.toString(), key, isChecked)
-                refreshTrackerUi()
-                requestProtectionNotificationRefresh()
-            }
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { showPage(page) }
         }
 
+    private fun showPage(page: Int) {
+        currentPage = page
+        homePageView.visibility = if (page == PAGE_HOME) View.VISIBLE else View.GONE
+        nafilPageView.visibility = if (page == PAGE_NAFIL) View.VISIBLE else View.GONE
+        settingsPageView.visibility = if (page == PAGE_SETTINGS) View.VISIBLE else View.GONE
+
+        val navItems = listOf(
+            homeNavButton to PAGE_HOME,
+            nafilNavButton to PAGE_NAFIL,
+            settingsNavButton to PAGE_SETTINGS
+        )
+        for ((button, target) in navItems) {
+            val selected = target == page
+            button.setTextColor(if (selected) PURPLE else TEXT_MUTED)
+            button.background = GradientDrawable().apply {
+                setColor(if (selected) 0xFFF0EDFF.toInt() else Color.TRANSPARENT)
+                cornerRadius = dp(14).toFloat()
+            }
+            button.typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        }
+        if (page == PAGE_NAFIL) refreshTrackerUi()
+        if (page == PAGE_SETTINGS) refreshSettingsUi()
+    }
+
+    private fun selectedChoiceKey(): String =
+        if (::choiceSpinner.isInitialized && choiceSpinner.selectedItemPosition == 1) "shukar" else "hajat"
+
+    private fun isDailyChoiceAvailable(trackerDay: LocalDate): Boolean {
+        // The daily choice stays open for the whole Fajr-to-Fajr tracker day,
+        // including the period after midnight before the next Fajr.
+        return trackerDay == activeNawafilDate() &&
+            getCachedPrayerTimes(LocalDate.now()) != null
+    }
+
+    /**
+     * The tracker day starts at Fajr. A Tahajjud session after midnight still
+     * belongs to the evening that began after Isha on the previous date.
+     */
     private fun activeNawafilDate(): LocalDate {
         val today = LocalDate.now()
-        return if (LocalTime.now().isBefore(LocalTime.of(2, 0))) today.minusDays(1) else today
+        val fajr = getCachedPrayerTimes(today)?.fajr ?: LocalTime.of(5, 0)
+        return if (LocalTime.now().isBefore(fajr)) today.minusDays(1) else today
     }
 
-    private fun isNawafilAvailable(key: String, trackerDay: LocalDate): Boolean {
+    private fun isTahajjudAvailable(trackerDay: LocalDate): Boolean {
         val today = LocalDate.now()
         val now = LocalTime.now()
-        if (key == "hajat") {
-            if (trackerDay != today) return false
-            val times = getCachedPrayerTimes(today) ?: return false
-            return !now.isBefore(times.fajr) && now.isBefore(times.isha)
+        val times = getCachedPrayerTimes(today) ?: return false
+
+        return when (trackerDay) {
+            today -> !now.isBefore(times.isha)
+            today.minusDays(1) -> now.isBefore(times.fajr)
+            else -> false
         }
-        return if (trackerDay == today.minusDays(1) && now.isBefore(LocalTime.of(2, 0))) {
-            true
-        } else if (trackerDay == today) {
-            val times = getCachedPrayerTimes(today)
-            times != null && !now.isBefore(times.isha)
-        } else {
-            false
-        }
+    }
+
+    private fun refreshDailyChoiceControl() {
+        if (!::choiceCheckBox.isInitialized || !::choiceSpinner.isInitialized) return
+        val day = activeNawafilDate()
+        val key = selectedChoiceKey()
+        val completed = TrackerDatabase.get(this).getCompletionTime(day.toString(), key) != null
+        if (choiceCheckBox.isChecked != completed) choiceCheckBox.isChecked = completed
+        choiceCheckBox.isEnabled = isDailyChoiceAvailable(day) || completed
+        choiceCheckBox.setTextColor(
+            if (completed) GREEN else if (isDailyChoiceAvailable(day)) TEXT_DARK else TEXT_MUTED
+        )
+        choiceCheckBox.buttonTintList = ColorStateList.valueOf(
+            if (completed) GREEN else PURPLE
+        )
     }
 
     private fun loadPrayerTimesIfNeeded() {
@@ -600,53 +805,57 @@ class MainActivity : Activity() {
         if (!::trackerDayText.isInitialized) return
 
         val nowDate = LocalDate.now()
-        val nowTime = LocalTime.now()
         val trackerDay = activeNawafilDate()
         val database = TrackerDatabase.get(this)
         val dateLabel = trackerDay.format(DateTimeFormatter.ofPattern("EEE, dd MMM yyyy"))
 
-        trackerDayText.text = if (trackerDay == nowDate) {
-            "Nawafil tracker • $dateLabel"
-        } else {
-            "Nawafil tracker • $dateLabel (late-night window)"
-        }
-
-        val midnight = nowDate.plusDays(1).atStartOfDay(ZoneId.systemDefault())
-            .toInstant().toEpochMilli()
-        val remaining = (midnight - System.currentTimeMillis()).coerceAtLeast(0L)
-        val hours = remaining / 3_600_000L
-        val minutes = (remaining % 3_600_000L) / 60_000L
-        dayEndText.text = "Keep your eyes protected • $hours h $minutes m until midnight"
+        trackerDayText.text = "Nafil tracker • $dateLabel"
+        dayEndText.text = "Tracker day: Fajr to next Fajr"
 
         val times = getCachedPrayerTimes(nowDate)
         if (times == null) {
-            prayerTimesText.text = "Fajr and Isha timings are loading. Check your city and country below."
+            prayerTimesText.text = "Fajr and Isha timings are loading. Check your city and country in Settings."
         } else {
-            renderPrayerTimes(times)
+            val formatter = DateTimeFormatter.ofPattern("h:mm a")
+            prayerTimesText.text =
+                "Today's prayer times  •  Fajr: ${times.fajr.format(formatter)}  •  Isha: ${times.isha.format(formatter)}"
         }
 
-        val dayKey = trackerDay.toString()
-        val hajatDone = database.getCompletionTime(dayKey, "hajat") != null
-        val shukarDone = database.getCompletionTime(dayKey, "shukar") != null
-        val tawbahDone = database.getCompletionTime(dayKey, "tawbah") != null
+        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val completionKey = database.getDailyChoiceKey(trackerDay.toString())
+        val selectedKey = if (prefs.getString(KEY_SELECTED_CHOICE_DATE, "") == trackerDay.toString()) {
+            prefs.getString(KEY_SELECTED_CHOICE, completionKey ?: "hajat") ?: "hajat"
+        } else {
+            completionKey ?: "hajat"
+        }
+        val selectionIndex = if (selectedKey == "shukar") 1 else 0
+        if (choiceSpinner.selectedItemPosition != selectionIndex) {
+            choiceSpinner.setSelection(selectionIndex, false)
+        }
+        prefs.edit()
+            .putString(KEY_SELECTED_CHOICE_DATE, trackerDay.toString())
+            .putString(KEY_SELECTED_CHOICE, selectedKey)
+            .apply()
+        refreshDailyChoiceControl()
 
-        val hajatAvailable = isNawafilAvailable("hajat", trackerDay)
-        val shukarAvailable = isNawafilAvailable("shukar", trackerDay)
-        val tawbahAvailable = isNawafilAvailable("tawbah", trackerDay)
-
-        bindNawafilCheckBox(hajatCheckBox, hajatDone, hajatAvailable,
-            trackerDay.isBefore(nowDate) ||
-                (trackerDay == nowDate && times != null && !nowTime.isBefore(times.isha)))
-        bindNawafilCheckBox(shukarCheckBox, shukarDone, shukarAvailable,
-            trackerDay == nowDate.minusDays(1) && !nowTime.isBefore(LocalTime.of(2, 0)))
-        bindNawafilCheckBox(tawbahCheckBox, tawbahDone, tawbahAvailable,
-            trackerDay == nowDate.minusDays(1) && !nowTime.isBefore(LocalTime.of(2, 0)))
+        val tahajjudDone = database.getCompletionTime(trackerDay.toString(), "tahajjud") != null
+        val tahajjudAvailable = isTahajjudAvailable(trackerDay)
+        if (tahajjudCheckBox.isChecked != tahajjudDone) {
+            tahajjudCheckBox.isChecked = tahajjudDone
+        }
+        tahajjudCheckBox.isEnabled = tahajjudAvailable || tahajjudDone
+        tahajjudCheckBox.setTextColor(
+            if (tahajjudDone) GREEN else if (tahajjudAvailable) TEXT_DARK else TEXT_MUTED
+        )
+        tahajjudCheckBox.buttonTintList = ColorStateList.valueOf(
+            if (tahajjudDone) GREEN else PURPLE
+        )
 
         warningCountText.text = "Content warnings today: ${database.warningCount(nowDate)}"
 
         val calculator = UsageCoverageCalculator(this, database)
         if (calculator.hasUsageAccess()) {
-            usageAccessText.text = "Duration counts only while your screen is on and unlocked. The percentage compares this time with your total active phone-use time."
+            usageAccessText.text = "Usage Access is enabled. Only screen-on, unlocked time is used for the activity percentage."
             val saved = database.getCoverage(nowDate)
             coverageText.text = if (saved != null && saved.screenActiveMillis > 0L) {
                 safeBrowseUsageSummary(saved)
@@ -658,30 +867,10 @@ class MainActivity : Activity() {
             coverageText.text =
                 "SafeBrowse ON during phone use: unavailable.\nSafeBrowse ON percentage: unavailable."
             usageAccessText.text =
-                "Allow Usage Access to calculate SafeBrowse ON time while your screen is on and unlocked. The percentage is based on your total active phone-use time. App names and browsing history are not read for this calculation."
+                "Enable Usage Access in Settings to calculate SafeBrowse ON duration and percentage."
         }
 
-        refreshHistoryList(database, nowDate)
-    }
-
-    private fun bindNawafilCheckBox(
-        box: CheckBox,
-        completed: Boolean,
-        available: Boolean,
-        windowClosed: Boolean
-    ) {
-        if (box.isChecked != completed) box.isChecked = completed
-        box.isEnabled = available
-        val color = when {
-            completed -> GREEN
-            windowClosed -> 0xFFB3261E.toInt()
-            available -> TEXT_DARK
-            else -> TEXT_MUTED
-        }
-        box.setTextColor(color)
-        box.buttonTintList = ColorStateList.valueOf(
-            if (completed) GREEN else if (windowClosed) 0xFFB3261E.toInt() else PURPLE
-        )
+        refreshHistoryList(database, trackerDay)
     }
 
     private fun refreshCoverageSnapshot(day: LocalDate) {
@@ -707,53 +896,70 @@ class MainActivity : Activity() {
                         "SafeBrowse ON during phone use: waiting for phone use.\nSafeBrowse ON percentage: —"
                     else -> safeBrowseUsageSummary(result)
                 }
-                refreshHistoryList(database, LocalDate.now())
+                refreshHistoryList(database, activeNawafilDate())
                 requestProtectionNotificationRefresh()
             }
         }
     }
 
-    private fun refreshHistoryList(database: TrackerDatabase, today: LocalDate) {
+    private fun refreshHistoryList(database: TrackerDatabase, activeDay: LocalDate) {
         if (!::historyContainer.isInitialized) return
         historyContainer.removeAllViews()
         val formatter = DateTimeFormatter.ofPattern("EEE, dd MMM")
+
         for (offset in 6 downTo 0) {
-            val day = today.minusDays(offset.toLong())
-            val completed = database.getCompletionCount(day.toString())
+            val day = activeDay.minusDays(offset.toLong())
+            val dayKey = day.toString()
+            val completed = database.getCompletionCount(dayKey)
+            val dailyChoice = database.getDailyChoiceKey(dayKey)
+            val tahajjudDone = database.getCompletionTime(dayKey, "tahajjud") != null
             val warnings = database.warningCount(day)
             val coverage = database.getCoverage(day)
-            val dayStillOpen = day == today ||
-                (day == today.minusDays(1) && LocalTime.now().isBefore(LocalTime.of(2, 0)))
+            val isCurrent = day == activeDay
+
             val rowColor = when {
                 completed > 0 -> 0xFFE5F4EB.toInt()
-                dayStillOpen -> 0xFFF0EEF5.toInt()
+                isCurrent -> 0xFFF0EEF5.toInt()
                 else -> 0xFFFCE9E8.toInt()
             }
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(10), dp(8), dp(10), dp(8))
+                setPadding(dp(10), dp(9), dp(10), dp(9))
                 background = GradientDrawable().apply {
                     setColor(rowColor)
                     cornerRadius = dp(10).toFloat()
                 }
             }
             val status = when {
-                completed > 0 -> "GREEN • $completed/3 Nawafil"
-                dayStillOpen -> "PENDING • $completed/3 Nawafil"
-                else -> "RED • No Nawafil recorded"
+                completed > 0 -> "GREEN • $completed/2 completed"
+                isCurrent -> "PENDING • 0/2 completed"
+                else -> "RED • No Nafil recorded"
             }
             val title = label("${day.format(formatter)}   $status", 13f, TEXT_DARK).apply {
                 typeface = Typeface.DEFAULT_BOLD
             }
             row.addView(title, matchWrap())
-            val details = label(
-                "Warnings: $warnings  •  SafeBrowse ON during use: ${coverage?.let { if (it.screenActiveMillis > 0L) "${formatDuration(it.protectedMillis)} (${it.percent}%)" else "—" } ?: "—"}",
+
+            val choiceLabel = when (dailyChoice) {
+                "hajat" -> "Salat ul Hajat"
+                "shukar" -> "Salat ul Shukar"
+                else -> "Daily choice: —"
+            }
+            val detail = label(
+                "$choiceLabel • Tahajjud: ${if (tahajjudDone) "Completed" else "—"}",
+                12f, TEXT_MUTED
+            ).apply { setPadding(0, dp(3), 0, 0) }
+            row.addView(detail, matchWrap())
+
+            val usageDetail = label(
+                "Warnings: $warnings • SafeBrowse ON: ${coverage?.let { if (it.screenActiveMillis > 0L) "${formatDuration(it.protectedMillis)} (${it.percent}%)" else "—" } ?: "—"}",
                 11f, TEXT_MUTED
             ).apply { setPadding(0, dp(3), 0, 0) }
-            row.addView(details, matchWrap())
+            row.addView(usageDetail, matchWrap())
+
             historyContainer.addView(row, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(5) })
+            ).apply { bottomMargin = dp(6) })
         }
     }
 
@@ -942,6 +1148,15 @@ class MainActivity : Activity() {
             if (overlayGranted) "Popup permission: enabled" else "Popup permission: not enabled. Alerts will fall back to notifications."
         } else {
             "Notification-only mode does not need overlay or Accessibility permissions."
+        }
+
+        if (::usageAccessText.isInitialized) {
+            val usageAllowed = UsageCoverageCalculator(this, TrackerDatabase.get(this)).hasUsageAccess()
+            usageAccessText.text = if (usageAllowed) {
+                "Usage Access is enabled. SafeBrowse can calculate its ON duration during unlocked phone use."
+            } else {
+                "Usage Access is not enabled. Allow it to calculate SafeBrowse ON duration and percentage."
+            }
         }
     }
 
