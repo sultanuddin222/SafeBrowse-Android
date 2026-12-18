@@ -159,8 +159,8 @@ class MainActivity : Activity() {
             TrackerDatabase.get(this).recordProtectionState(true)
         }
         buildScreen()
-        refreshProtectionUi()
         ScreenCaptureService.syncProtectionStatus(this)
+        refreshProtectionUi()
         PrayerReminderNotifications.refresh(this, scheduleNext = true)
         loadPrayerTimesIfNeeded()
         refreshTrackerUi()
@@ -169,9 +169,9 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (::toggleButton.isInitialized) {
+            ScreenCaptureService.syncProtectionStatus(this)
             refreshProtectionUi()
             refreshSettingsUi()
-            ScreenCaptureService.syncProtectionStatus(this)
             PrayerReminderNotifications.refresh(this, scheduleNext = false)
             loadPrayerTimesIfNeeded()
             refreshTrackerUi()
@@ -835,6 +835,9 @@ class MainActivity : Activity() {
         val editor = prefs.edit()
             .putString(KEY_PRAYER_CITY, city)
             .putString(KEY_PRAYER_COUNTRY, country)
+            .remove(KEY_PRAYER_DATE)
+            .remove(KEY_PRAYER_FAJR)
+            .remove(KEY_PRAYER_ISHA)
         for (key in prefs.all.keys) {
             if (key.startsWith("prayer_fajr_") || key.startsWith("prayer_isha_")) {
                 editor.remove(key)
