@@ -784,7 +784,8 @@ class MainActivity : Activity() {
         nightChoiceCheckBox.isEnabled = available || completed
         nightChoiceCheckBox.setTextColor(if (completed) GREEN else if (available) TEXT_DARK else TEXT_MUTED)
         nightChoiceCheckBox.buttonTintList = ColorStateList.valueOf(if (completed) GREEN else PURPLE)
-        nightChoiceSpinner.isEnabled = available || storedKey != null
+        // Lock the dropdown after one option is recorded; uncheck first to switch choices.
+        nightChoiceSpinner.isEnabled = available && storedKey == null
     }
 
     private fun loadPrayerTimesIfNeeded() {
