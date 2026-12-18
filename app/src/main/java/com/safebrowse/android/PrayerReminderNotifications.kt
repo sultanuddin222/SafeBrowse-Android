@@ -72,8 +72,8 @@ internal object PrayerReminderNotifications {
             manager,
             NIGHT_NOTIFICATION_ID,
             enabled = nightWindowOpen && !nightPrayerDone,
-            title = "Salat ul Tauba / Salat ul Shukar",
-            message = "Try to offer Salat ul Tauba or Salat ul Shukar before sleep."
+            title = "Evening Nafil time is enabled",
+            message = "Salat ul Tauba or Salat ul Shukar has not been offered yet. Try to offer one before sleep."
         )
 
         // Tahajjud remains available through midnight until the next Fajr.
@@ -198,6 +198,9 @@ internal object PrayerReminderNotifications {
 /** Inexact alarm receiver: re-checks prayer windows without keeping an app process alive. */
 class PrayerReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
+        // Also correct a stale ON status if Android restarted this receiver
+        // after the non-sticky screen-capture service process was killed.
+        ScreenCaptureService.syncProtectionStatus(context)
         PrayerReminderNotifications.refresh(context, scheduleNext = true)
     }
 }
