@@ -55,6 +55,8 @@ internal object PrayerReminderNotifications {
                 return
             }
             storePrayerTimes(prefs, today, fetchedToday, legacyCurrentDate = true)
+            // Limit each background broadcast to one network request.
+            return
         }
 
         val tomorrow = today.plusDays(1)
