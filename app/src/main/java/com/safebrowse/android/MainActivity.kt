@@ -748,7 +748,8 @@ class MainActivity : Activity() {
         val today = LocalDate.now()
         val times = getCachedPrayerTimes(today) ?: return false
         val now = LocalTime.now()
-        return trackerDay == today && !now.isBefore(times.isha) && now.isBefore(LocalTime.MIDNIGHT)
+        // LocalDate changes at midnight, so trackerDay == today naturally closes this window at 12:00 AM.
+        return trackerDay == today && !now.isBefore(times.isha)
     }
 
     private fun isTahajjudAvailable(trackerDay: LocalDate): Boolean {
