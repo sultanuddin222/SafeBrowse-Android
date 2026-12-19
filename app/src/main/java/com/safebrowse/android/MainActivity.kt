@@ -749,12 +749,10 @@ class MainActivity : Activity() {
         val today = LocalDate.now()
         val times = getCachedPrayerTimes(today) ?: return false
         val now = LocalTime.now()
-        // Hajat opens at Fajr and stays available until the next Fajr boundary.
-        return when (trackerDay) {
-            today -> !now.isBefore(times.fajr)
-            today.minusDays(1) -> now.isBefore(times.fajr)
-            else -> false
-        }
+        // Hajat is available only on the same calendar day: Fajr until Isha.
+        return trackerDay == today &&
+            !now.isBefore(times.fajr) &&
+            now.isBefore(times.isha)
     }
 
     private fun isNightChoiceAvailable(trackerDay: LocalDate): Boolean {
@@ -950,20 +948,20 @@ class MainActivity : Activity() {
             val fajrLabel = times.fajr.format(formatter)
             val ishaLabel = times.isha.format(formatter)
             if (trackerDay == nowDate) {
-                hajatTimingText.text = if (!LocalTime.now().isBefore(times.fajr)) {
-                    "Available after Fajr ($fajrLabel) until the next Fajr."
+                hajatTimingText.text = if (LocalTime.now().isBefore(times.isha)) {
+                    "Available after Fajr ($fajrLabel) until Isha ($ishaLabel) today."
                 } else {
-                    "The Hajat window opens after Fajr ($fajrLabel)."
+                    "The Hajat window ended at Isha ($ishaLabel) today."
                 }
                 nightChoiceTimingText.text =
-                    "Available after Isha ($ishaLabel) until 12:00 AM (midnight). Choose only one."
+                    "Available after Isha ($ishaLabel) until 12:00 AM (midnight) today. Choose only one."
                 tahajjudTimingText.text =
-                    "Available after Isha ($ishaLabel) until the next Fajr."
+                    "Available after Isha ($ishaLabel) today until Fajr tomorrow."
             } else {
-                hajatTimingText.text = "Available for the previous tracker day until Fajr ($fajrLabel) this morning."
-                nightChoiceTimingText.text = "The Tauba/Shukar window for this tracker day ended at 12:00 AM."
+                hajatTimingText.text = "The Hajat window for the previous tracker day ended at Isha."
+                nightChoiceTimingText.text = "The Tauba/Shukar window for this tracker day ended at midnight."
                 tahajjudTimingText.text =
-                    "Available after last night's Isha until Fajr ($fajrLabel) this morning."
+                    "Available from last night's Isha until Fajr ($fajrLabel) this morning."
             }
         } else {
             hajatTimingText.text = "Available after Fajr and before Isha. Prayer timings are loading."
