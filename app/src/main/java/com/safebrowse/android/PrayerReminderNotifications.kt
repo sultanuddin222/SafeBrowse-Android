@@ -102,14 +102,15 @@ internal object PrayerReminderNotifications {
         val now = LocalTime.now()
         val database = TrackerDatabase.get(context)
 
-        // A tracker day starts at Fajr. Before today's Fajr, it is still yesterday's day.
-        val trackerDay = if (now.isBefore(times.fajr)) today.minusDays(1) else today
-        val hajatDone = database.getCompletionTime(trackerDay.toString(), "hajat") != null
+        // Hajat's own window is same-day Fajr through same-day Isha.
+        // It must not remain active after Isha or before the next Fajr.
+        val hajatWindowOpen = !now.isBefore(times.fajr) && now.isBefore(times.isha)
+        val hajatDone = database.getCompletionTime(today.toString(), "hajat") != null
         showOrCancel(
             context,
             manager,
             HAJAT_NOTIFICATION_ID,
-            enabled = !hajatDone,
+            enabled = hajatWindowOpen && !hajatDone,
             title = "Salat ul Hajat time is enabled",
             message = "Salat ul Hajat has not been offered yet."
         )
