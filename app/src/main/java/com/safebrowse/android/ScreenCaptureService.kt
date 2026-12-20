@@ -76,6 +76,10 @@ class ScreenCaptureService : Service() {
                 prefs.edit()
                     .putBoolean(KEY_CAPTURE_ACTIVE, false)
                     .putBoolean(KEY_MODEL_READY, false)
+                    .putString(
+                        KEY_LAST_ERROR,
+                        "Android stopped the protection service. Turn protection on again to resume."
+                    )
                     .apply()
             }
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -148,7 +152,10 @@ class ScreenCaptureService : Service() {
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
-            stopCaptureSession(stopProjection = false)
+            stopCaptureSession(
+                stopProjection = false,
+                stopReason = "Android stopped screen capture. Turn protection on again to resume."
+            )
         }
     }
 
@@ -410,7 +417,10 @@ class ScreenCaptureService : Service() {
      * Shutdown is serialized on the inference worker. The classifier is closed
      * only after any in-flight classify() call and ImageReader callback finish.
      */
-    private fun stopCaptureSession(stopProjection: Boolean) {
+    private fun stopCaptureSession(
+        stopProjection: Boolean,
+        stopReason: String = ""
+    ) {
         if (isStopping) return
         isStopping = true
 
@@ -443,7 +453,7 @@ class ScreenCaptureService : Service() {
                 }
             }
 
-            markProtectionOff("")
+            markProtectionOff(stopReason)
             workerThread?.quitSafely()
             workerThread = null
             workerHandler = null
