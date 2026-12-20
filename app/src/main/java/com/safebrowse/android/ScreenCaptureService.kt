@@ -463,8 +463,9 @@ class ScreenCaptureService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // Swiping SafeBrowse away from Recents is treated as an explicit stop.
-        stopCaptureSession(stopProjection = true)
+        // Removing the app's UI task from Recents is not an explicit request to
+        // stop protection. This service is foreground and should keep scanning
+        // until the user turns protection off or Android stops screen capture.
         super.onTaskRemoved(rootIntent)
     }
 
