@@ -960,7 +960,7 @@ class MainActivity : Activity() {
         renderPrayerCheckBox(hajatCheckBox, hajatDone, hajatAvailable)
         renderPrayerTiming(hajatTimingText, hajatDone, hajatAvailable, when {
             times == null -> "Required daily, from Fajr until Isha"
-            hajatAvailable -> "Required daily. Open now, until Isha at ${formatTime(times.isha)}"
+            hajatAvailable -> "Required daily. Open until ${formatTime(times.isha)}"
             else -> "Required daily. Closed at Isha"
         })
 
@@ -1157,7 +1157,9 @@ class MainActivity : Activity() {
         fun detail(name: String, value: String, done: Boolean = false) {
             val line = row()
             line.addView(label(name, 14f, TEXT_MUTED), weighted())
-            line.addView(label(value, 14f, if (done) GREEN else TEXT_DARK, bold = done))
+            line.addView(label(value, 14f, if (done) GREEN else TEXT_DARK, bold = done).apply {
+                setPaddingRelative(dp(12), 0, 0, 0)
+            })
             historyContainer.addView(line, matchWrap(dp(8)))
         }
         fun prayer(name: String, done: Boolean) =

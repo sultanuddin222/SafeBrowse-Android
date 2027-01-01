@@ -71,7 +71,7 @@ class ScreensTest {
     }
     private fun save(v: View, name: String) {
         val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
-        val c = Canvas(b); c.drawColor(Palette.BACKGROUND); v.draw(c)
+        all(v).forEach { it.jumpDrawablesToCurrentState() }; val c = Canvas(b); c.drawColor(Palette.BACKGROUND); v.draw(c)
         File("build/shots").mkdirs()
         File("build/shots/$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
