@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.safebrowse.android.ScreensTest" tests="7" skipped="0" failures="0" errors="0" timestamp="2027-01-01T09:56:30" hostname="runnervmtxfie" time="10.393">
+  <properties/>
+  <testcase name="dialAsksForPermission" classname="com.safebrowse.android.ScreensTest" time="6.856"/>
+  <testcase name="nafilNight" classname="com.safebrowse.android.ScreensTest" time="0.963"/>
+  <testcase name="home" classname="com.safebrowse.android.ScreensTest" time="0.828"/>
+  <testcase name="popup" classname="com.safebrowse.android.ScreensTest" time="0.107"/>
+  <testcase name="largeText" classname="com.safebrowse.android.ScreensTest" time="0.749"/>
+  <testcase name="settings" classname="com.safebrowse.android.ScreensTest" time="0.396"/>
+  <testcase name="nafilDay" classname="com.safebrowse.android.ScreensTest" time="0.494"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>
