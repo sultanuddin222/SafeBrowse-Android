@@ -25,6 +25,13 @@ class ScreensTest {
     private val prefs get() = ctx.getSharedPreferences("safebrowse_state", Context.MODE_PRIVATE)
     private val today = LocalDate.now()
 
+    private fun clearToday() {
+        val db = TrackerDatabase.get(ctx).writableDatabase
+        val names = mutableListOf<String>()
+        db.rawQuery("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'android_%'", null).use { while (it.moveToNext()) names += it.getString(0) }
+        names.forEach { db.delete(it, null, null) }
+    }
+
     private fun seed(fajr: String = "05:05", isha: String = "23:12") {
         val e = prefs.edit().putString("prayer_city", "Karachi").putString("prayer_country", "Pakistan")
             .putString("prayer_date", today.toString())
@@ -32,6 +39,7 @@ class ScreensTest {
             e.putString("prayer_fajr_$d", fajr); e.putString("prayer_isha_$d", isha)
         }
         e.commit()
+        clearToday()
         val db = TrackerDatabase.get(ctx)
         for (i in 1L..40L) {
             val d = today.minusDays(i).toString()
@@ -82,7 +90,8 @@ class ScreensTest {
     @Test fun home() {
         seed(); val a = start(); shot(a, "home-off")
         prefs.edit().putBoolean("capture_active", true).putBoolean("model_ready", true).commit()
-        val b = start(); text(b, "Protection is ON"); shot(b, "home-on")
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1))
+        text(a, "Protection is ON"); shot(a, "home-on")
     }
 
     @Test fun dialAsksForPermission() {

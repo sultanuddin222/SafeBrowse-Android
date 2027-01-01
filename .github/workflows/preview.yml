@@ -3,7 +3,7 @@ on:
   push:
     branches: [ "layout-preview" ]
 permissions:
-  contents: read
+  contents: write
 jobs:
   preview:
     runs-on: ubuntu-latest
@@ -15,11 +15,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.9" }
       - run: gradle --no-daemon testDebugUnitTest --continue
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: shots
-          path: |
-            app/build/shots
-            app/build/test-results
-          retention-days: 1
+      - if: always()
+        run: |
+          mkdir /tmp/s && cp -r app/build/shots app/build/test-results /tmp/s/
+          cd /tmp/s && git init -q -b layout-preview-shots && git add -A
+          git -c user.name=ci -c user.email=ci@localhost commit -qm shots
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" layout-preview-shots
