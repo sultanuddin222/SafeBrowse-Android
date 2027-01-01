@@ -75,13 +75,16 @@ internal class WarningOverlayController(context: Context) {
 
             val okay = Button(appContext).apply {
                 text = "Please wait…"
-                textSize = 15f
+                textSize = 17f
+                typeface = Typeface.DEFAULT_BOLD
                 isAllCaps = false
                 isEnabled = false
+                stateListAnimator = null
+                setTextColor(0xFFC8C0DD.toInt())
+                background = appContext.rounded(0xFF3A3158.toInt(), 14)
             }
             card.addView(okay, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(54)
             ))
 
             root.addView(card, FrameLayout.LayoutParams(
@@ -122,6 +125,8 @@ internal class WarningOverlayController(context: Context) {
                         countdown.text = "Take a breath, then continue mindfully."
                         okay.text = "OK"
                         okay.isEnabled = true
+                        okay.setTextColor(Palette.INDIGO)
+                        okay.background = appContext.rounded(Color.WHITE, 14)
                     }
                 }
             }
