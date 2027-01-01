@@ -54,3 +54,9 @@ dependencies {
     implementation("org.tensorflow:tensorflow-lite:2.17.0")
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
 }
+
+android.testOptions.unitTests.isIncludeAndroidResources = true
+dependencies {
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("junit:junit:4.13.2")
+}
